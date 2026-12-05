@@ -71,6 +71,11 @@ What the real MCP server and real projects taught us:
 - **Public repos contain secrets.** `gitlab-examples/python-getting-started` commits a
   `.env` file. Ingestion denies secret-looking names, and scans content for private keys and
   tokens, because everything ingested is later stored in Neo4j and may be sent to an LLM.
+- **GitLab.com's Free plan allows 100 API requests per minute, and MCP reads one file per
+  request.** A first run with six unpaced workers hit a 429 within a minute. Requests now
+  go through one shared pacer (default 80 per minute), a 429 pauses every worker for 30
+  seconds, and retries back off for about a minute, since the quota resets per minute. Progress
+  survives interruptions because files are cached by blob SHA.
 - **Private repos are refused by default.** A "membership" scan would include private code,
   which should not go through a free LLM tier, and whose citation links would not open for a
   reviewer. `--include-private` is an explicit opt-in.
