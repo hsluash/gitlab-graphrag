@@ -25,8 +25,11 @@ class Settings(BaseSettings):
     data_dir: str = "data"
     cache_dir: str = ".cache"
     ingest_max_file_bytes: int = 200_000
-    ingest_max_files: int = 500
+    ingest_max_files: int = 200
     ingest_concurrency: int = 6
+    # GitLab.com Free allows 100 authenticated API requests per minute per user; stay under it.
+    # Raise this on a paid plan (Premium 1,250/min, Ultimate 2,000/min).
+    ingest_requests_per_minute: int = 80
 
     # Neo4j
     neo4j_uri: str = ""

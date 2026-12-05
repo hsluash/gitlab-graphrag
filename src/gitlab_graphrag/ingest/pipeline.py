@@ -11,6 +11,7 @@ import json
 import logging
 import os
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -60,7 +61,10 @@ def snapshot_path(out_dir: Path, project_path: str) -> Path:
 
 
 async def ingest_project(
-    source: GitLabSource, project_path: str, options: IngestOptions
+    source: GitLabSource,
+    project_path: str,
+    options: IngestOptions,
+    progress: Callable[[str], None] | None = None,
 ) -> IngestStats:
     project = await source.get_project(project_path)
     if not project.is_public and not options.include_private:
@@ -78,9 +82,18 @@ async def ingest_project(
     cache = BlobCache(options.cache_dir)
     gate = asyncio.Semaphore(options.concurrency)
 
+    done = 0
+    say = progress or (lambda _msg: None)
+    say(f"{project.path_with_namespace}: {len(kept)} files selected from {len(entries)}")
+
     async def load(entry: TreeEntry) -> SourceFile | None:
+        nonlocal done
         async with gate:
-            return await _load_one(source, cache, project, sha, entry, options, stats)
+            result = await _load_one(source, cache, project, sha, entry, options, stats)
+        done += 1
+        if done % 25 == 0 or done == len(kept):
+            say(f"{project.path_with_namespace}: {done}/{len(kept)} files processed")
+        return result
 
     loaded = await asyncio.gather(*(load(e) for e in kept))
     files = sorted((f for f in loaded if f is not None), key=lambda f: f.path)
