@@ -31,6 +31,7 @@ class AskResponse(BaseModel):
     answer: str
     citations: list[CitationOut]
     grounded: bool
+    related: list[CitationOut] = []
     cypher: str | None = None
     notes: list[str] = []
     intent: dict | None = None
@@ -54,6 +55,7 @@ def create_app(get_pipeline: Callable[[], Asker]) -> FastAPI:
             answer=answer.text,
             citations=[CitationOut(n=c.n, title=c.title, url=c.url) for c in answer.citations],
             grounded=answer.grounded,
+            related=[CitationOut(n=c.n, title=c.title, url=c.url) for c in answer.related],
             cypher=answer.cypher,
             notes=answer.notes,
         )

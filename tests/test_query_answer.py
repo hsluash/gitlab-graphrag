@@ -185,3 +185,17 @@ def test_aggregate_rows_with_url_lists_become_linked_evidence():
     rows = [e for e in evidence.items if e.kind == "row"]
     assert [e.url for e in rows] == ["https://gitlab.com/a#L1", "https://gitlab.com/b#L2"]
     assert all(e.url for e in rows)
+
+
+def test_not_found_lists_the_closest_matches_with_links():
+    result = make_pipeline(llm_with("NOT_FOUND")).ask("q")
+    assert [c.url for c in result.related] == [URL_BUILD, URL_TEST]
+    assert result.evidence is not None and result.evidence.items
+    text = render(result)
+    assert "Closest matches I found (not used to answer):" in text and URL_BUILD in text
+    assert "Not fully grounded" not in text  # a refusal is not an ungrounded claim
+
+
+def test_related_is_empty_for_answers_that_cite():
+    result = make_pipeline(llm_with("It builds [1].")).ask("q")
+    assert result.related == [] and "Closest matches" not in render(result)
