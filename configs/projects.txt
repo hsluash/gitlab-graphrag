@@ -1,0 +1,11 @@
+# Public GitLab.com projects to ingest, one path per line. Blank lines and # comments are ignored.
+# Private projects are refused unless you pass --include-private.
+
+# Small Python app with a CI file
+gitlab-examples/python-getting-started
+# Tiny project whose CI just includes GitLab's built-in Python template
+gitlab-org/ci-sample-projects/cicd-templates/python-gitlab-ci-yml-test-project
+# Python library that generates CI pipelines (multi-module code)
+dbsystel/gitlab-ci-python-library
+# CI templates for Python: includes, extends, needs
+to-be-continuous/python
