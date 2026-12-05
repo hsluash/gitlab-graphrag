@@ -161,3 +161,26 @@ def test_ci_path_detection():
     assert is_ci_path(".gitlab-ci-namespaced.yml")
     assert is_ci_path(".gitlab/ci/build.yml")
     assert not is_ci_path("docker-compose.yml")
+
+
+def test_component_includes_expose_project_and_version():
+    text = (
+        "include:\n"
+        "  - component: $CI_SERVER_FQDN/to-be-continuous/bash/gitlab-ci-bash@3\n"
+        "  - component: gitlab.com/group/sub/proj/comp@1.2.0\n"
+    )
+    config, _ = parsed(text)
+    first, second = config.includes
+    assert (first.kind, first.project, first.ref) == ("component", "to-be-continuous/bash", "3")
+    assert (second.project, second.ref) == ("group/sub/proj", "1.2.0")
+    assert first.target.startswith("$CI_SERVER_FQDN/")  # the original text is kept
+
+
+def test_long_multiline_script_entries_are_clipped_to_their_first_line():
+    long_block = "\n".join(f"      echo line {i}" for i in range(50))
+    text = f"job:\n  script:\n    - |\n{long_block}\n    - " + "x" * 400 + "\n"
+    config, chunks = parsed(text)
+    script = config.jobs[0].script
+    assert script[0] == "echo line 0\u2026"
+    assert len(script[1]) == 240 and script[1].endswith("\u2026")
+    assert "echo line 49" in chunks[0].text  # the full text is still searchable
