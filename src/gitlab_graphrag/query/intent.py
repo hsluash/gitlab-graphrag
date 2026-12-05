@@ -55,6 +55,9 @@ class PropertyFilter(BaseModel):
 
 class Intent(BaseModel):
     search_query: str  # what to look for, rewritten for keyword and semantic search
+    # "structural" questions ask about the graph's shape (counts, lists of jobs that extend
+    # something, files that import X) and also get a guarded graph query; the rest are lookups.
+    question_type: Literal["lookup", "structural"] = "lookup"
     projects: list[str] = Field(default_factory=list)
     languages: list[str] = Field(default_factory=list)
     path_contains: list[str] = Field(default_factory=list)
@@ -89,6 +92,8 @@ jobs, stages and includes.
 
 Fields (omit or leave empty anything the question does not state; never guess):
 - search_query: the topic to search for, 3-12 words, keywords plus the question's meaning.
+- question_type: "structural" if the question asks to list, count or relate items by graph \
+structure (which jobs extend X, how many files import Y, what stages exist); otherwise "lookup".
 - projects: project paths from KNOWN PROJECTS the question is restricted to.
 - languages: from KNOWN LANGUAGES.
 - path_contains: file path fragments the question names (e.g. "tests", "Dockerfile").
@@ -158,6 +163,8 @@ def _coerce(raw: dict, question: str) -> dict:
             value = [value]
         if isinstance(value, list):
             out[name] = [str(v) for v in value if v not in (None, "")]
+    if raw.get("question_type") in ("lookup", "structural"):
+        out["question_type"] = raw["question_type"]
     if isinstance(raw.get("ci_only"), bool):
         out["ci_only"] = raw["ci_only"]
     filters = raw.get("post_filters")

@@ -21,8 +21,10 @@ from gitlab_graphrag.ingest.source import GitLabSource
 from gitlab_graphrag.llm import LLMError, make_llm
 from gitlab_graphrag.mcp_client import connect
 from gitlab_graphrag.parse.project import parse_project, read_snapshot, snapshot_files
+from gitlab_graphrag.query.answer import render
 from gitlab_graphrag.query.pipeline import RetrievalPipeline
 from gitlab_graphrag.query.rerank import CrossEncoderReranker, NoopReranker
+from gitlab_graphrag.services import build_answer_pipeline
 
 log = logging.getLogger(__name__)
 
@@ -327,6 +329,68 @@ def search(
             f"  ({graph.nodes[e.src].get('name') or e.src}) -[{e.rel}]-> "
             f"({graph.nodes[e.dst].get('name') or e.dst})"
         )
+
+
+@app.command("ask")
+def ask(
+    question: Annotated[str, typer.Argument(help="Natural-language question.")],
+    k: Annotated[int, typer.Option(help="Evidence items to retrieve.")] = 8,
+    rerank: Annotated[
+        bool | None, typer.Option("--rerank/--no-rerank", help="Override RERANK_ENABLED.")
+    ] = None,
+    explain: Annotated[bool, typer.Option(help="Show intent, graph query and timings.")] = False,
+) -> None:
+    """Answer a question with citations that link to the exact GitLab files and lines."""
+    settings = get_settings()
+    try:
+        driver, pipeline = build_answer_pipeline(settings, rerank)
+    except (ValueError, LLMError) as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    with driver:
+        answer = pipeline.ask(question, k=k)
+    if explain:
+        typer.echo("INTENT\n" + answer.retrieval.intent.model_dump_json(indent=2))
+        compiled = answer.retrieval.compiled
+        if compiled:
+            typer.echo(
+                f"\nCYPHER FILTER ({answer.retrieval.candidate_count} candidates)\n"
+                f"{compiled.cypher}\n{compiled.params}"
+            )
+        if answer.cypher:
+            typer.echo(f"\nGRAPH QUERY\n{answer.cypher}")
+        if answer.evidence:
+            typer.echo("\nEVIDENCE SHOWN TO THE MODEL")
+            for e in answer.evidence.items:
+                preview = " ".join(e.text.split())[:110]
+                typer.echo(f"[{e.n}] {e.title}\n      {preview}")
+            for relation in answer.evidence.relations:
+                typer.echo(f"  {relation}")
+        typer.echo(f"\nTIMINGS ms: {answer.retrieval.timings_ms}")
+        for note in answer.notes:
+            typer.echo(f"NOTE: {note}")
+        typer.echo("")
+    typer.echo(render(answer))
+
+
+@app.command("serve")
+def serve(
+    host: Annotated[str, typer.Option(help="Bind address.")] = "127.0.0.1",
+    port: Annotated[int, typer.Option(help="Port.")] = 8000,
+) -> None:
+    """Run the HTTP API (POST /ask, GET /health, docs at /docs)."""
+    import uvicorn
+
+    from gitlab_graphrag.api import create_app
+
+    settings = get_settings()
+    try:
+        driver, pipeline = build_answer_pipeline(settings)
+    except (ValueError, LLMError) as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    try:
+        uvicorn.run(create_app(lambda: pipeline), host=host, port=port)
+    finally:
+        driver.close()
 
 
 if __name__ == "__main__":
