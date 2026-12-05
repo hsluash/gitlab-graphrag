@@ -1,0 +1,48 @@
+"""Typed settings loaded from environment variables and an optional .env file.
+
+Secrets use SecretStr so they never appear in logs or reprs by accident.
+"""
+
+from functools import lru_cache
+
+from pydantic import SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+
+    # GitLab
+    gitlab_personal_access_token: SecretStr = SecretStr("")
+    gitlab_api_url: str = "https://gitlab.com/api/v4"
+
+    # MCP server launched over stdio. Args are comma separated to stay env-friendly.
+    mcp_command: str = "npx"
+    mcp_args: str = "-y,@zereight/mcp-gitlab@3.1.2"
+    mcp_startup_timeout_s: float = 60.0
+
+    # Neo4j
+    neo4j_uri: str = ""
+    neo4j_user: str = "neo4j"
+    neo4j_password: SecretStr = SecretStr("")
+
+    # LLM
+    llm_model: str = "gemini/gemini-3.5-flash-lite"
+
+    @property
+    def mcp_args_list(self) -> list[str]:
+        return [a.strip() for a in self.mcp_args.split(",") if a.strip()]
+
+    def require_gitlab_token(self) -> str:
+        token = self.gitlab_personal_access_token.get_secret_value()
+        if not token:
+            raise ValueError(
+                "GITLAB_PERSONAL_ACCESS_TOKEN is not set. Create a read-only token "
+                "(read_api + read_repository) and put it in .env."
+            )
+        return token
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
