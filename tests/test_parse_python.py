@@ -98,3 +98,12 @@ def test_split_range_always_makes_progress_on_huge_lines():
     ranges = split_range(lines, 1, 4)
     assert ranges[0][0] == 1 and ranges[-1][1] == 4
     assert all(s <= e for s, e in ranges)
+
+
+def test_long_lines_do_not_produce_near_duplicate_windows():
+    lines = ["x" * 700 for _ in range(12)]  # two lines fit in a window
+    ranges = split_range(lines, 1, 12)
+    starts = [r[0] for r in ranges]
+    assert all(b - a >= 2 for a, b in zip(starts, starts[1:], strict=False))
+    covered = {n for s, e in ranges for n in range(s, e + 1)}
+    assert covered == set(range(1, 13))
