@@ -90,7 +90,10 @@ def split_range(
         ranges.append((s, e))
         if e >= end:
             break
-        s = max(e - overlap + 1, s + 1)  # always make progress
+        # Overlap gives context across a cut, but never more than a quarter of the window: with
+        # very long lines a window holds only a few lines, and a fixed overlap would then
+        # advance one line at a time and emit near-duplicate chunks.
+        s = e + 1 - min(overlap, (e - s + 1) // 4)
     return ranges
 
 

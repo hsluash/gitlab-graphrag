@@ -14,14 +14,15 @@ CATALOG = Catalog(
 
 
 def chunk(key, kind="ci_job", job_name="build"):
+    start = 1 if job_name == "build" else 10  # distinct line ranges: overlapping hits are merged
     return {
         "key": key,
         "project": "g/p",
         "path": ".gitlab-ci.yml",
         "kind": kind,
         "name": job_name,
-        "start_line": 1,
-        "end_line": 5,
+        "start_line": start,
+        "end_line": start + 4,
         "text": f"{job_name}:\n  script: [make]",
         "url": f"https://gitlab.com/g/p/-/blob/{'a' * 40}/.gitlab-ci.yml#L1-5",
         "language": "yaml",
@@ -140,3 +141,48 @@ def test_runs_without_an_llm_as_plain_hybrid_search():
 def test_k_limits_the_hits():
     result = pipeline(json.dumps({"search_query": "x"})).run("q", k=1)
     assert len(result.hits) == 1
+
+
+def test_subgraph_only_covers_the_returned_hits():
+    build, test = "g/p|.gitlab-ci.yml|build", "g/p|.gitlab-ci.yml|test"
+
+    def neighbours(params):
+        return [
+            {
+                "seed": build,
+                "rel": "EXTENDS",
+                "outgoing": True,
+                "labels": ["Job"],
+                "node": {"key": "g/p|.gitlab-ci.yml|.base", "name": ".base"},
+            },
+            {
+                "seed": test,
+                "rel": "NEEDS",
+                "outgoing": True,
+                "labels": ["Job"],
+                "node": {"key": "g/p|.gitlab-ci.yml|lint", "name": "lint"},
+            },
+        ]
+
+    reader = FakeReader([("MATCH (s)-[r]-(n)", neighbours)] + routes())
+    result = RetrievalPipeline(reader, FakeEmbedder(), None, None, CATALOG).run("q", k=1)
+    assert [h.chunk["job"] for h in result.hits] == ["build"]
+    assert {(e.src, e.rel) for e in result.subgraph.edges} == {(build, "EXTENDS")}
+    assert "g/p|.gitlab-ci.yml|lint" not in result.subgraph.nodes
+
+
+def test_noop_reranker_scores_are_not_shown_as_relevance():
+    result = pipeline(json.dumps({"search_query": "x"})).run("q")
+    assert all(h.rerank_score is None for h in result.hits)
+
+
+def test_overlapping_hits_collapse_to_the_best_ranked():
+    from gitlab_graphrag.query.pipeline import Hit, drop_overlapping, overlap_ratio
+
+    def hit(n, start, end, path="a.md"):
+        return Hit(n, {"project": "p", "path": path, "start_line": start, "end_line": end}, 0.0)
+
+    a, b, c, d = hit(1, 41, 46), hit(2, 42, 46), hit(3, 60, 70), hit(4, 41, 46, path="b.md")
+    assert overlap_ratio(a.chunk, b.chunk) == 1.0
+    assert overlap_ratio(a.chunk, d.chunk) == 0.0
+    assert drop_overlapping([a, b, c, d]) == [a, c, d]

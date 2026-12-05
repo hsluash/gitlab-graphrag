@@ -31,6 +31,25 @@ class Hit:
         return self.chunk["url"]
 
 
+def overlap_ratio(a: dict, b: dict) -> float:
+    """Share of the shorter line range that the two chunks have in common (0 if different files)."""
+    if (a["project"], a["path"]) != (b["project"], b["path"]):
+        return 0.0
+    low, high = max(a["start_line"], b["start_line"]), min(a["end_line"], b["end_line"])
+    shorter = min(a["end_line"] - a["start_line"], b["end_line"] - b["start_line"]) + 1
+    return max(0, high - low + 1) / shorter
+
+
+def drop_overlapping(hits: list[Hit], threshold: float = 0.5) -> list[Hit]:
+    """Keep the best-ranked of any chunks that mostly cover the same lines, so the answer is
+    not filled with five copies of one passage."""
+    kept: list[Hit] = []
+    for hit in hits:
+        if all(overlap_ratio(hit.chunk, other.chunk) < threshold for other in kept):
+            kept.append(hit)
+    return kept
+
+
 @dataclass
 class Retrieval:
     question: str
@@ -107,16 +126,16 @@ class RetrievalPipeline:
         graph = expand(self.reader, [c.key for c, _ in ranked], intent.expand)
         timed("traverse", t)
 
-        hits = self._post_filter(ranked, chunks, graph, intent, notes)[:k]
+        hits = drop_overlapping(self._post_filter(ranked, chunks, graph, intent, notes))[:k]
         keep_owners = {
             graph.owner_of[h.chunk["key"]] for h in hits if h.chunk["key"] in graph.owner_of
         }
+        # The pool was expanded so the post-filter could see owner properties; the result keeps
+        # only the neighbourhood of the hits actually returned.
+        graph.edges = [e for e in graph.edges if e.src in keep_owners or e.dst in keep_owners]
         apply_to_neighbors(graph, keep_owners, intent.post_filters)
-        graph.nodes = {
-            key: node
-            for key, node in graph.nodes.items()
-            if key in keep_owners or any(key in (e.src, e.dst) for e in graph.edges)
-        }
+        touched = keep_owners | {x for e in graph.edges for x in (e.src, e.dst)}
+        graph.nodes = {key: node for key, node in graph.nodes.items() if key in touched}
         for number, hit in enumerate(hits, start=1):
             hit.n = number
         return Retrieval(
@@ -139,7 +158,8 @@ class RetrievalPipeline:
         notes: list[str],
     ) -> list[Hit]:
         def make(c: Candidate, score: float) -> Hit:
-            return Hit(0, chunks[c.key], c.rrf, c.bm25_rank, c.vector_rank, score)
+            shown = score if getattr(self.reranker, "meaningful", True) else None
+            return Hit(0, chunks[c.key], c.rrf, c.bm25_rank, c.vector_rank, shown)
 
         everything = [make(c, s) for c, s in ranked]
         if not intent.post_filters:
