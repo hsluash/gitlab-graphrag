@@ -79,3 +79,42 @@ class FakeGitLab:
             "size": len(text.encode()),
             "blob_id": blob_sha(text),
         }
+
+
+class FakeReader:
+    """Stands in for GraphReader: answers by substring of the query and records every call."""
+
+    def __init__(self, routes=None):
+        self.routes = routes or []  # list of (substring, rows or callable(params) -> rows)
+        self.calls = []
+
+    def run(self, query, **params):
+        self.calls.append((query, params))
+        for needle, answer in self.routes:
+            if needle in query:
+                return answer(params) if callable(answer) else answer
+        return []
+
+    def queries(self):
+        return [q for q, _ in self.calls]
+
+
+class FakeLLM:
+    def __init__(self, reply="{}", error=None):
+        self.reply, self.error, self.prompts = reply, error, []
+
+    def complete(self, system, user, *, json_mode=False):
+        self.prompts.append((system, user))
+        if self.error:
+            raise self.error
+        return self.reply
+
+
+class FakeEmbedder:
+    dim = 3
+
+    def embed(self, texts):
+        return [[1.0, 0.0, 0.0] for _ in texts]
+
+    def embed_query(self, text):
+        return [1.0, 0.0, 0.0]

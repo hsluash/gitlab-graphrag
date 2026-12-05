@@ -69,7 +69,7 @@ class GraphLoader:
     def __init__(
         self,
         driver: Any,
-        database: str = "neo4j",
+        database: str = "",
         embedding_dim: int = 384,
         batch_size: int = 500,
         progress: Callable[[str], None] | None = None,
@@ -80,10 +80,14 @@ class GraphLoader:
         self.batch_size = batch_size
         self._progress = progress or (lambda _msg: None)
 
+    def _session(self):
+        # An empty name selects the server's home database.
+        return self.driver.session(database=self.database or None)
+
     # -- schema -------------------------------------------------------------------------
     def ensure_schema(self) -> int:
         statements = schema_statements(self.embedding_dim)
-        with self.driver.session(database=self.database) as session:
+        with self._session() as session:
             for statement in statements:
                 session.run(statement).consume()
             session.run("CALL db.awaitIndexes(300)").consume()
@@ -93,7 +97,7 @@ class GraphLoader:
     def delete_project(self, project: str) -> int:
         """Delete everything belonging to one project, in batches; returns nodes deleted."""
         total = 0
-        with self.driver.session(database=self.database) as session:
+        with self._session() as session:
             for label in PROJECT_LABELS:
                 query = (
                     f"MATCH (n:{label} {{project: $project}}) WITH n LIMIT {DELETE_BATCH} "
@@ -117,7 +121,7 @@ class GraphLoader:
         embeddings: Mapping[str, list[float]] | None = None,
     ) -> dict[str, int]:
         self.delete_project(project)
-        with self.driver.session(database=self.database) as session:
+        with self._session() as session:
             for label in NODE_LABELS:
                 self._write(session, node_statement(label), rows.node_rows(label), label)
             for spec in ALL_RELS:
@@ -132,7 +136,7 @@ class GraphLoader:
 
     def link_external_refs(self) -> None:
         """Connect CI includes of other projects to those projects when both are loaded."""
-        with self.driver.session(database=self.database) as session:
+        with self._session() as session:
             session.execute_write(lambda tx: tx.run(LINK_EXTERNAL_STATEMENT).consume())
 
     def _write(self, session: Any, statement: str, rows: list[dict], what: str) -> None:
@@ -144,7 +148,7 @@ class GraphLoader:
 
     # -- inspection ---------------------------------------------------------------------
     def server_info(self) -> dict[str, str]:
-        with self.driver.session(database=self.database) as session:
+        with self._session() as session:
             record = session.run(
                 "CALL dbms.components() YIELD name, versions, edition "
                 "RETURN name, versions[0] AS version, edition"
@@ -152,7 +156,7 @@ class GraphLoader:
         return dict(record) if record else {}
 
     def stats(self) -> dict[str, Any]:
-        with self.driver.session(database=self.database) as session:
+        with self._session() as session:
             labels = session.run(
                 "MATCH (n) UNWIND labels(n) AS label RETURN label, count(*) AS count ORDER BY label"
             ).data()
