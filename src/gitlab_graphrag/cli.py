@@ -317,7 +317,8 @@ def search(
             f"[{h.n}] {c['project']}  {c['path']}:{c['start_line']}-{c['end_line']}  "
             f"({c['kind']} {c.get('name') or ''})\n"
             f"    rrf={h.rrf:.4f} bm25#{h.bm25_rank} vec#{h.vector_rank} "
-            f"rerank={h.rerank_score:.3f}\n    {c['url']}"
+            f"rerank={'-' if h.rerank_score is None else format(h.rerank_score, '.3f')}"
+            f"\n    {c['url']}"
         )
     graph = result.subgraph
     typer.echo(f"\nSUBGRAPH: {len(graph.nodes)} nodes, {len(graph.edges)} edges")

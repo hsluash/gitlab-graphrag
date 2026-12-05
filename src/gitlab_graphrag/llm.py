@@ -4,6 +4,7 @@ the provider can change by editing one setting (LiteLLM routes the model string)
 from __future__ import annotations
 
 import json
+import os
 import re
 from typing import Protocol
 
@@ -47,6 +48,8 @@ class LiteLLM:
         self.timeout_s, self.retries = timeout_s, retries
 
     def complete(self, system: str, user: str, *, json_mode: bool = False) -> str:
+        # Use the bundled price table; otherwise litellm fetches it from GitHub on import.
+        os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")
         import litellm  # imported lazily: it is slow to import
 
         kwargs: dict = {}
@@ -61,6 +64,7 @@ class LiteLLM:
                 ],
                 api_key=self.api_key,
                 temperature=0,
+                drop_params=True,  # some models (Gemini 3.x) reject temperature; drop, not fail
                 timeout=self.timeout_s,
                 num_retries=self.retries,
                 **kwargs,
