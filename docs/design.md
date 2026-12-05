@@ -86,6 +86,29 @@ What the real MCP server and real projects taught us:
 - **The per-project file cap keeps CI files, READMEs and source first**, so a large repo is
   truncated by usefulness, not alphabetically.
 
+## Parsing
+
+- **Chunks are line ranges.** Every chunk is a contiguous span of one file, so a citation
+  can always name exact lines. Functions, methods, class headers, CI jobs and Markdown
+  sections are chunks; large ranges are split into overlapping windows instead of being
+  truncated; files without a dedicated parser get window chunks, so nothing is unsearchable.
+- **Python uses the standard library `ast`**, not tree-sitter: it is exact (decorators
+  included in a function's range), has no native dependency, and Python is the main language
+  of the demo repos. Other languages are chunked as windows. The parser has a narrow
+  signature, so a tree-sitter implementation can be added without touching the rest.
+  A file that does not parse (for example Python 2) falls back to windows and records why.
+- **CI parsing needs a tolerant loader.** GitLab's `!reference` tag breaks PyYAML's safe
+  loader, so unknown tags are accepted. Jobs get exact line ranges from YAML node marks.
+  A job's effective `stage` and `image` follow `extends` (and GitLab's default stage), because
+  a hidden `.base` job often defines them.
+- **Includes are modelled honestly.** A `local` include that exists in the repo is resolved
+  to that file. `template`, `project`, `remote` and `component` includes are recorded with
+  `resolved = false` rather than invented, since their content is not in the snapshot.
+- **Imports resolve only inside the repository**, including `src/` layouts and relative
+  imports. Third-party and standard-library imports produce no edge.
+- **Not modelled yet:** call graphs, the semantics of `rules`, merging of `extends` beyond
+  stage and image, and resolution of CI components or remote templates.
+
 ## Evaluation (planned)
 
 15-20 questions over the demo repos with gold file and line citations. Compare BM25 only,

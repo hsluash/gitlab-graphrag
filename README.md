@@ -4,7 +4,7 @@ A knowledge graph and GraphRAG assistant over GitLab repositories. It ingests co
 configuration through an MCP server, stores them in Neo4j, and answers natural-language
 questions with citations that link to the exact file and lines.
 
-Status: **M1a - ingestion through MCP.** See `docs/design.md` for the architecture and the
+Status: **M1b - parsers.** See `docs/design.md` for the architecture and the
 reasons behind each choice.
 
 ## Setup
@@ -62,6 +62,18 @@ Safety defaults:
   content contains a private key or an access token.
 - `--membership` also ingests every project your token can see (still public-only unless
   combined with `--include-private`).
+
+## Parse
+
+```bash
+graphrag parse                      # symbols, CI jobs, chunks and any problems per project
+graphrag parse --show gitlab-ci     # details of files whose path contains this text
+```
+
+Parsing reads the snapshots offline (no GitLab, no network). It extracts Python symbols and
+imports, GitLab CI stages/jobs/`needs`/`extends`/includes, and Markdown sections, and cuts every
+file into line-range chunks that carry a permalink. Imports and CI includes that point at files
+in the same repository are resolved; anything else is recorded as external.
 
 ## Development
 
