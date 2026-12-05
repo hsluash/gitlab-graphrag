@@ -1,0 +1,159 @@
+"""Retrieval pipeline: intent -> Cypher filter -> hybrid search -> rerank -> traverse -> filter."""
+
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass, field
+
+from gitlab_graphrag.graph.embed import Embedder
+from gitlab_graphrag.graph.reader import GraphReader
+from gitlab_graphrag.llm import LLM
+from gitlab_graphrag.query.catalog import Catalog, load_catalog
+from gitlab_graphrag.query.filters import CompiledFilter, compile_filter
+from gitlab_graphrag.query.intent import Intent, fallback_intent, parse_intent
+from gitlab_graphrag.query.postfilter import apply_to_neighbors, hit_passes
+from gitlab_graphrag.query.rerank import NoopReranker, Reranker, rerank_text
+from gitlab_graphrag.query.search import Candidate, HybridSearch, fetch_chunks
+from gitlab_graphrag.query.traverse import Subgraph, expand
+
+
+@dataclass
+class Hit:
+    n: int  # citation number, [n] in the answer
+    chunk: dict
+    rrf: float
+    bm25_rank: int | None = None
+    vector_rank: int | None = None
+    rerank_score: float | None = None
+
+    @property
+    def url(self) -> str:
+        return self.chunk["url"]
+
+
+@dataclass
+class Retrieval:
+    question: str
+    intent: Intent
+    compiled: CompiledFilter | None
+    candidate_count: int | None  # size of the Cypher-filtered candidate set, None = unscoped
+    hits: list[Hit] = field(default_factory=list)
+    subgraph: Subgraph = field(default_factory=Subgraph)
+    notes: list[str] = field(default_factory=list)
+    timings_ms: dict[str, int] = field(default_factory=dict)
+
+
+class RetrievalPipeline:
+    def __init__(
+        self,
+        reader: GraphReader,
+        embedder: Embedder,
+        llm: LLM | None,
+        reranker: Reranker | None = None,
+        catalog: Catalog | None = None,
+    ) -> None:
+        self.reader = reader
+        self.search = HybridSearch(reader, embedder)
+        self.llm = llm
+        self.reranker = reranker or NoopReranker()
+        self._catalog = catalog
+
+    @property
+    def catalog(self) -> Catalog:
+        if self._catalog is None:
+            self._catalog = load_catalog(self.reader)
+        return self._catalog
+
+    def run(self, question: str, k: int = 8) -> Retrieval:
+        timings: dict[str, int] = {}
+        notes: list[str] = []
+
+        def timed(name: str, start: float) -> None:
+            timings[name] = round((time.perf_counter() - start) * 1000)
+
+        t = time.perf_counter()
+        intent = (
+            parse_intent(question, self.llm, self.catalog)
+            if self.llm
+            else fallback_intent(question, "no LLM configured")
+        )
+        timed("intent", t)
+
+        t = time.perf_counter()
+        compiled = compile_filter(intent)
+        allowed: list[str] | None = None
+        if compiled:
+            allowed = [r["key"] for r in self.reader.run(compiled.cypher, **compiled.params)]
+            if not allowed:
+                notes.append("the structural filter matched nothing; searched without it")
+                allowed = None
+        timed("filter", t)
+
+        t = time.perf_counter()
+        pool = max(k * 4, 30)
+        candidates = self.search.search(intent.search_query, allowed, pool)
+        timed("search", t)
+
+        t = time.perf_counter()
+        chunks = fetch_chunks(self.reader, [c.key for c in candidates])
+        candidates = [c for c in candidates if c.key in chunks]
+        scores = self.reranker.rerank(
+            intent.search_query, [rerank_text(chunks[c.key]) for c in candidates]
+        )
+        ranked = sorted(zip(candidates, scores, strict=True), key=lambda p: (-p[1], p[0].key))
+        timed("rerank", t)
+
+        t = time.perf_counter()
+        graph = expand(self.reader, [c.key for c, _ in ranked], intent.expand)
+        timed("traverse", t)
+
+        hits = self._post_filter(ranked, chunks, graph, intent, notes)[:k]
+        keep_owners = {
+            graph.owner_of[h.chunk["key"]] for h in hits if h.chunk["key"] in graph.owner_of
+        }
+        apply_to_neighbors(graph, keep_owners, intent.post_filters)
+        graph.nodes = {
+            key: node
+            for key, node in graph.nodes.items()
+            if key in keep_owners or any(key in (e.src, e.dst) for e in graph.edges)
+        }
+        for number, hit in enumerate(hits, start=1):
+            hit.n = number
+        return Retrieval(
+            question=question,
+            intent=intent,
+            compiled=compiled,
+            candidate_count=len(allowed) if allowed is not None else None,
+            hits=hits,
+            subgraph=graph,
+            notes=notes,
+            timings_ms=timings,
+        )
+
+    def _post_filter(
+        self,
+        ranked: list[tuple[Candidate, float]],
+        chunks: dict[str, dict],
+        graph: Subgraph,
+        intent: Intent,
+        notes: list[str],
+    ) -> list[Hit]:
+        def make(c: Candidate, score: float) -> Hit:
+            return Hit(0, chunks[c.key], c.rrf, c.bm25_rank, c.vector_rank, score)
+
+        everything = [make(c, s) for c, s in ranked]
+        if not intent.post_filters:
+            return everything
+        kept = [
+            h
+            for h in everything
+            if hit_passes(
+                h.chunk,
+                graph.nodes.get(graph.owner_of.get(h.chunk["key"], "")),
+                intent.post_filters,
+            )
+        ]
+        if not kept:
+            notes.append("no hit satisfied the property filters; showing unfiltered results")
+            return everything
+        return kept
