@@ -14,8 +14,15 @@ class GraphReader:
         self.driver = driver
         self.database = database
 
-    def run(self, query: str, **params: Any) -> list[dict]:
+    def run(self, query: str, *, timeout: float | None = None, **params: Any) -> list[dict]:
+        def work(tx: Any) -> list[dict]:
+            return tx.run(query, **params).data()
+
+        if timeout is not None:
+            from neo4j import unit_of_work
+
+            work = unit_of_work(timeout=timeout)(work)  # server cancels a runaway query
         with self.driver.session(
             database=self.database or None, default_access_mode="READ"
         ) as session:
-            return session.execute_read(lambda tx: tx.run(query, **params).data())
+            return session.execute_read(work)

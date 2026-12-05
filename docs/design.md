@@ -154,8 +154,30 @@ What the real MCP server and real projects taught us:
    and to neighbours. A filter on a property a hit cannot have (for example `stage` on a Python
    chunk) excludes it. If nothing survives, the unfiltered hits are returned and the note says so.
 
-Not covered yet: question types that need aggregation ("how many jobs...") will use a guarded
-text-to-Cypher path in M3.
+
+## Answering
+
+- **Evidence.** Hits are numbered `[1..k]`; subgraph nodes that have a permalink (jobs,
+  symbols, files) continue the numbering, and graph query rows come last. Relationship lines
+  ("[4] -[EXTENDS]-> [2]") are given to the model with the same numbers, so a graph fact can be cited.
+- **Generation.** The model may use only that evidence, cite as `[n]`, and must reply
+  `NOT_FOUND` when the evidence does not answer. It is told never to write URLs.
+- **Validation.** Citations to numbers that do not exist are stripped. An answer with an
+  invalid citation, or with none, is regenerated once with the problem stated; if it still has
+  no valid citation it is returned flagged as not grounded. Links are attached from the graph
+  after validation, so a hallucinated URL cannot reach the user.
+- **Structural questions** (lists and counts by graph shape) additionally get a guarded
+  text-to-Cypher step: the model proposes one statement, which must be a single read-only
+  MATCH/WITH/UNWIND ... RETURN, with no procedures, comments or writes, LIMIT at most 200, a
+  10 s server-side timeout and a READ transaction. A rejected or failing query gets one repair
+  attempt with the error. Rows become extra evidence; if both attempts fail, normal retrieval
+  still answers. The guard is a denylist plus read-only execution, which is defence in depth,
+  not a proof; the read-only transaction is the part that cannot be bypassed by wording.
+- **API.** `POST /ask` returns the answer, citations with URLs, a grounded flag and, with
+  `explain`, the intent, graph query and timings.
+- **BM25 and scope.** If a scoped BM25 query returns too few in-scope hits, the over-fetch is
+  doubled (300 up to 2400) and the query is repeated, which removes the earlier known limit
+  for any scope the index can reach within that cap.
 
 ## Evaluation (planned)
 
