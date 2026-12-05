@@ -179,8 +179,21 @@ What the real MCP server and real projects taught us:
   doubled (300 up to 2400) and the query is repeated, which removes the earlier known limit
   for any scope the index can reach within that cap.
 
-## Evaluation (planned)
+## Evaluation
 
-15-20 questions over the demo repos with gold file and line citations. Compare BM25 only,
-vector only, hybrid, hybrid + rerank, and hybrid + rerank + graph traversal on hit@5, MRR,
-citation validity and an answer-quality rubric.
+`eval/questions.yaml` holds 16 labelled questions of four types (code, CI, lookup, structural).
+Each lists the files a correct answer must come from; one of them appearing in the top k is a
+hit. `graphrag eval --check-labels` verifies every label against the graph, so a wrong label is
+caught before it distorts a number.
+
+The ablation adds one stage at a time, so each row isolates what a stage buys:
+BM25 only, vector only, hybrid (RRF), hybrid + cross-encoder rerank, rerank + Cypher filter
+(intent from the LLM), and the full pipeline. Reported: Hit@1, Hit@3, Hit@k, MRR, hit rate per
+question type, and median latency (LLM time included for the filter variants). For the full
+pipeline with answers it also reports how often the evidence contains an expected file, how often
+a citation points at one, how often the answer is grounded, and how often it refuses.
+
+Limits to keep in mind when reading the numbers: the set is small (a handful of questions moves
+a percentage a lot), labels are any-of file matches rather than line-level, and "hit" measures
+retrieval, not whether the prose answer is correct, which still needs reading. Results are written
+to `eval/results.md` with a per-question rank table so a regression can be traced to a question.
