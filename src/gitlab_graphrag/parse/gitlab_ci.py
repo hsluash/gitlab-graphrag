@@ -148,6 +148,18 @@ def _flatten_text(value: Any) -> list[str]:
     return out
 
 
+_SCRIPT_CLIP = 240
+
+
+def _clip(line: str) -> str:
+    """First line of a script entry, clipped. Full text stays in the job's chunk."""
+    stripped = line.strip()
+    first = stripped.splitlines()[0] if stripped else ""
+    if len(first) > _SCRIPT_CLIP or len(stripped) > len(first):
+        return first[: _SCRIPT_CLIP - 1] + "\u2026"
+    return first
+
+
 def _image(value: Any) -> str | None:
     if isinstance(value, str):
         return value
@@ -205,7 +217,7 @@ def _job(
         if stage is not None
         else (None if name.startswith(".") else _DEFAULT_STAGE),
         image=image,
-        script=_flatten_text(body.get("script"))[:40],
+        script=[_clip(line) for line in _flatten_text(body.get("script"))[:40]],
         needs=needs,
         extends=[e for e in _listify(body.get("extends")) if isinstance(e, str)],
         trigger_include=trigger_include,
@@ -251,9 +263,21 @@ def _includes(value: Any, known_paths: set[str]) -> list[CiInclude]:
     return found
 
 
+def _component_parts(target: str) -> tuple[str | None, str | None]:
+    """`host/group/project/component@version` -> (`group/project`, `version`)."""
+    path, _, version = target.partition("@")
+    parts = path.split("/")
+    if parts and ("." in parts[0] or parts[0].startswith("$")):
+        parts = parts[1:]  # drop the host, e.g. gitlab.com or $CI_SERVER_FQDN
+    project = "/".join(parts[:-1]) if len(parts) >= 2 else None
+    return project, version or None
+
+
 def _make_include(
     kind: str, target: str, project: str | None, ref: str | None, known_paths: set[str]
 ) -> CiInclude:
+    if kind == "component":
+        project, ref = _component_parts(target)
     resolved = None
     if kind == "local":
         candidate = target.lstrip("/")
