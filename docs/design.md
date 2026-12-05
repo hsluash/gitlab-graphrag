@@ -109,6 +109,26 @@ What the real MCP server and real projects taught us:
 - **Not modelled yet:** call graphs, the semantics of `rules`, merging of `extends` beyond
   stage and image, and resolution of CI components or remote templates.
 
+## Graph loading
+
+- `graph/rows.py` builds node and relationship rows as pure functions, so the model is unit
+  tested without a database. Every node has a `key` unique per label (`project|path`,
+  `project|path|qualname`, `project|path|job`, `project|stage`) and a permalink `url` at the
+  pinned commit, so a retrieved node can be cited without another lookup.
+- Nodes: Repo, File (CI files also get the `Pipeline` label), Symbol, Chunk, Job, Stage,
+  Package (global, flagged stdlib or not), ExternalRef (CI includes outside the repo).
+- Relationships: CONTAINS, DEFINES, IMPORTS, IMPORTS_EXTERNAL, HAS_CHUNK, HAS_JOB, IN_STAGE,
+  NEEDS, EXTENDS, TRIGGERS, INCLUDES, INCLUDES_EXTERNAL, REFERS_TO (ExternalRef to a loaded Repo).
+  `NEEDS`/`EXTENDS` resolve within the same file first, then anywhere in the project; targets
+  coming from remote includes stay unresolved rather than guessed.
+- BM25: a fulltext index over `Chunk.search_text`, which adds path words and split
+  snake_case/camelCase identifiers, because the standard analyzer keeps `parse_config` as one token.
+- Vectors: `BAAI/bge-small-en-v1.5` (384 dims, cosine) through fastembed/ONNX, stored with
+  `db.create.setNodeVectorProperty`; the text embedded is `path - name` plus the chunk.
+- Safety: labels and relationship types come only from whitelists; all values are parameters.
+- Not verified against a live database in CI (no Neo4j in the pipeline); the loader is tested
+  with a recording fake driver, and `neo4j-check` / `graph-stats` exist to verify a real instance.
+
 ## Evaluation (planned)
 
 15-20 questions over the demo repos with gold file and line citations. Compare BM25 only,
