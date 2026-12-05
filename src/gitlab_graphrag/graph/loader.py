@@ -31,7 +31,13 @@ def connect_driver(settings: Settings):
             "NEO4J_URI and NEO4J_PASSWORD must be set in .env "
             "(AuraDB console -> your instance -> connection details)."
         )
-    return GraphDatabase.driver(settings.neo4j_uri, auth=(settings.neo4j_user, password))
+    # Server notifications (deprecation hints, "property does not exist" for properties that
+    # are legitimately absent) would otherwise be logged on every query.
+    return GraphDatabase.driver(
+        settings.neo4j_uri,
+        auth=(settings.neo4j_user, password),
+        notifications_min_severity="OFF",
+    )
 
 
 def chunked(items: list, size: int):

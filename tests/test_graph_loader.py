@@ -179,3 +179,24 @@ def test_empty_database_name_selects_the_home_database():
     GraphLoader(Recording()).stats()
     GraphLoader(Recording(), database="ab12cd34").stats()
     assert seen == [None, "ab12cd34"]
+
+
+def test_driver_is_created_with_server_notifications_off(monkeypatch):
+    import neo4j
+
+    from gitlab_graphrag.config import Settings
+    from gitlab_graphrag.graph.loader import connect_driver
+
+    captured = {}
+    monkeypatch.setattr(
+        neo4j.GraphDatabase, "driver", lambda uri, **kw: captured.update(uri=uri, **kw)
+    )
+    settings = Settings(
+        _env_file=None,
+        neo4j_uri="neo4j+s://x.databases.neo4j.io",
+        neo4j_user="neo4j",
+        neo4j_password="pw",
+    )
+    connect_driver(settings)
+    assert captured["notifications_min_severity"] == "OFF"
+    assert captured["auth"] == ("neo4j", "pw")

@@ -18,6 +18,8 @@ class Reranker(Protocol):
 
 
 class NoopReranker:
+    meaningful = False  # scores only preserve order; do not show them as relevance
+
     def rerank(self, query: str, documents: Sequence[str]) -> list[float]:
         # Descending dummy scores preserve the incoming (RRF) order.
         return [float(len(documents) - i) for i in range(len(documents))]
