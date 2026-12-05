@@ -64,6 +64,7 @@ class LiteLLM:
                 ],
                 api_key=self.api_key,
                 temperature=0,
+                drop_params=True,  # some models (Gemini 3.x) reject temperature; drop, not fail
                 timeout=self.timeout_s,
                 num_retries=self.retries,
                 **kwargs,
