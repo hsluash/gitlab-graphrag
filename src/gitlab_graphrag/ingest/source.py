@@ -13,11 +13,17 @@ from dataclasses import dataclass
 from typing import Any, Protocol, TypeVar
 
 from gitlab_graphrag.ingest.models import FileContent, ProjectInfo, TreeEntry
+from gitlab_graphrag.ingest.ratelimit import RateLimiter
 
 log = logging.getLogger(__name__)
 T = TypeVar("T")
 
 _TRANSIENT = ("429", "502", "503", "504", "timed out", "timeout", "econnreset", "rate limit")
+_RATE_LIMITED = ("429", "rate limit")
+# GitLab's per-minute quotas reset on a one-minute window, so waiting must outlast it:
+# 2+4+8+16+32 seconds of backoff plus the shared cooldown below.
+_RETRY_ATTEMPTS = 6
+_RATE_LIMIT_COOLDOWN_S = 30.0
 _MAX_TREE_PAGES = 500
 
 
@@ -57,14 +63,32 @@ async def with_retries(
 
 class GitLabSource:
     def __init__(
-        self, client: McpCaller, tools: ToolNames | None = None, page_size: int = 100
+        self,
+        client: McpCaller,
+        tools: ToolNames | None = None,
+        page_size: int = 100,
+        limiter: RateLimiter | None = None,
+        retry_base_delay: float = 2.0,
     ) -> None:
         self._client = client
         self._tools = tools or ToolNames()
         self._page_size = page_size
+        self._limiter = limiter or RateLimiter(0)  # no pacing unless one is supplied
+        self._retry_base_delay = retry_base_delay
 
     async def _call(self, tool: str, arguments: dict[str, Any]) -> Any:
-        return await with_retries(lambda: self._client.call_json(tool, arguments))
+        async def attempt() -> Any:
+            await self._limiter.acquire()
+            try:
+                return await self._client.call_json(tool, arguments)
+            except RuntimeError as exc:
+                if any(marker in str(exc).lower() for marker in _RATE_LIMITED):
+                    self._limiter.penalize(_RATE_LIMIT_COOLDOWN_S)  # pause all workers
+                raise
+
+        return await with_retries(
+            attempt, attempts=_RETRY_ATTEMPTS, base_delay=self._retry_base_delay
+        )
 
     async def get_project(self, path: str) -> ProjectInfo:
         data = await self._call(self._tools.get_project, {"project_id": path})
