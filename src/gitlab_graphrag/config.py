@@ -35,6 +35,11 @@ class Settings(BaseSettings):
     neo4j_uri: str = ""
     neo4j_user: str = "neo4j"
     neo4j_password: SecretStr = SecretStr("")
+    neo4j_database: str = "neo4j"
+
+    # Embeddings (local, via fastembed). The vector index dimension must match the model.
+    embedding_model: str = "BAAI/bge-small-en-v1.5"
+    embedding_dim: int = 384
 
     # LLM
     llm_model: str = "gemini/gemini-3.5-flash-lite"
