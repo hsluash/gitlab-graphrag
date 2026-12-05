@@ -49,6 +49,12 @@ This reads each project through MCP at a pinned commit and writes
 `data/snapshots/<project>.jsonl` (one line per file, with a permalink for citations).
 Downloads are cached by git blob SHA in `.cache/`, so a second run only fetches what changed.
 
+Rate limits: GitLab.com's Free plan allows 100 API requests per minute per user, and ingestion
+makes about one request per file. Requests are paced to `INGEST_REQUESTS_PER_MINUTE` (default
+80), a 429 pauses all workers, and progress is printed. A project of 200 files therefore takes
+a few minutes. If a run is interrupted, re-run it: downloaded files are cached, so it resumes.
+The MCP server's own log is written to `.cache/mcp-server.log`.
+
 Safety defaults:
 - **Public projects only.** Private code would be stored in Neo4j and sent to the LLM, and its
   citation links would not open for a reviewer. `--include-private` overrides this on purpose.
