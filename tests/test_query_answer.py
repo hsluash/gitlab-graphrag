@@ -199,3 +199,16 @@ def test_not_found_lists_the_closest_matches_with_links():
 def test_related_is_empty_for_answers_that_cite():
     result = make_pipeline(llm_with("It builds [1].")).ask("q")
     assert result.related == [] and "Closest matches" not in render(result)
+
+
+def test_prompt_allows_partial_answers_and_reserves_not_found_for_irrelevant_evidence():
+    from gitlab_graphrag.query.answer import SYSTEM_PROMPT
+
+    assert "only partly answers" in SYSTEM_PROMPT
+    assert "only if nothing in the evidence is relevant" in SYSTEM_PROMPT
+
+
+def test_a_partial_answer_that_cites_is_accepted_as_grounded():
+    partial = "It does not read a config file; it renders a Docker client config [1]."
+    result = make_pipeline(llm_with(partial)).ask("q")
+    assert result.grounded and result.related == [] and result.citations[0].n == 1
