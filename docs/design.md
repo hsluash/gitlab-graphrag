@@ -129,6 +129,34 @@ What the real MCP server and real projects taught us:
 - Not verified against a live database in CI (no Neo4j in the pipeline); the loader is tested
   with a recording fake driver, and `neo4j-check` / `graph-stats` exist to verify a real instance.
 
+## Retrieval
+
+1. **Intent.** The LLM fills a fixed JSON schema (search query, projects, languages, path
+   fragments, chunk kinds, symbol/job names, stages, relationships to expand, property filters).
+   It sees the graph's real projects, languages, kinds and stages, and the result is grounded:
+   unknown values are dropped or repaired and every decision is recorded in `intent.notes`.
+   The model never writes Cypher at this stage. If it fails, the pipeline runs a plain search.
+2. **Cypher filter.** The intent compiles to a fixed-template, fully parameterised
+   `MATCH (c:Chunk) WHERE ...` returning candidate chunk keys. All queries run through
+   `GraphReader` in a READ session. If the filter matches nothing, the pipeline says so and
+   searches unscoped rather than answering from nothing.
+3. **Hybrid search.** BM25 over the fulltext index and vector similarity, fused with
+   Reciprocal Rank Fusion (k=60), which needs no score calibration. With a candidate set the
+   vector side is an exact cosine scan over those candidates; without one it uses the ANN
+   index. BM25 cannot be restricted inside the index, so it over-fetches (300) and filters,
+   which can miss in-scope hits when a scope is very selective in a large graph. At this
+   data size that does not matter; it is a known limit.
+4. **Rerank.** A cross-encoder (`Xenova/ms-marco-MiniLM-L-6-v2` through fastembed) re-scores
+   the top 30 or 4k fused candidates. Behind `RERANK_ENABLED` / `--no-rerank` for ablation.
+5. **Traversal.** Each hit maps to its owner (Symbol, Job, else File); one hop along the
+   intent's whitelisted relationships, at most 10 neighbours per owner.
+6. **Post-filter.** Property conditions are applied to hits (through the chunk or its owner)
+   and to neighbours. A filter on a property a hit cannot have (for example `stage` on a Python
+   chunk) excludes it. If nothing survives, the unfiltered hits are returned and the note says so.
+
+Not covered yet: question types that need aggregation ("how many jobs...") will use a guarded
+text-to-Cypher path in M3.
+
 ## Evaluation (planned)
 
 15-20 questions over the demo repos with gold file and line citations. Compare BM25 only,

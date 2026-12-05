@@ -1,0 +1,142 @@
+import json
+
+from gitlab_graphrag.query.catalog import Catalog
+from gitlab_graphrag.query.pipeline import RetrievalPipeline
+
+from fakes import FakeEmbedder, FakeLLM, FakeReader
+
+CATALOG = Catalog(
+    projects=["g/p"],
+    languages=["python", "yaml"],
+    chunk_kinds=["ci_job", "function"],
+    stages=["test"],
+)
+
+
+def chunk(key, kind="ci_job", job_name="build"):
+    return {
+        "key": key,
+        "project": "g/p",
+        "path": ".gitlab-ci.yml",
+        "kind": kind,
+        "name": job_name,
+        "start_line": 1,
+        "end_line": 5,
+        "text": f"{job_name}:\n  script: [make]",
+        "url": f"https://gitlab.com/g/p/-/blob/{'a' * 40}/.gitlab-ci.yml#L1-5",
+        "language": "yaml",
+        "symbol": None,
+        "job": job_name,
+        "commit_sha": "a" * 40,
+    }
+
+
+def routes(allowed=("c1", "c2")):
+    return [
+        ("RETURN c.key AS key LIMIT", [{"key": k} for k in allowed]),
+        ("fulltext.queryNodes", [{"key": "c1", "score": 3.0}, {"key": "c2", "score": 1.0}]),
+        ("vector.similarity.cosine", [{"key": "c2", "score": 0.9}, {"key": "c1", "score": 0.5}]),
+        (
+            "MATCH (c:Chunk) WHERE c.key IN $keys RETURN",
+            [{"chunk": chunk("c1")}, {"chunk": chunk("c2", job_name="test")}],
+        ),
+        (
+            "OPTIONAL MATCH (o)",
+            [
+                {"chunk": "c1", "owner": "g/p|.gitlab-ci.yml|build", "label": "Job"},
+                {"chunk": "c2", "owner": "g/p|.gitlab-ci.yml|test", "label": "Job"},
+            ],
+        ),
+        (
+            "RETURN s {",
+            [
+                {
+                    "node": {"key": "g/p|.gitlab-ci.yml|build", "name": "build", "stage": "build"},
+                    "labels": ["Job"],
+                },
+                {
+                    "node": {"key": "g/p|.gitlab-ci.yml|test", "name": "test", "stage": "test"},
+                    "labels": ["Job"],
+                },
+            ],
+        ),
+    ]
+
+
+class ReverseReranker:
+    def rerank(self, query, documents):
+        return [float(i) for i in range(len(documents))]  # last candidate scores highest
+
+
+def pipeline(llm_reply, reader=None, reranker=None):
+    return RetrievalPipeline(
+        reader or FakeReader(routes()),
+        FakeEmbedder(),
+        FakeLLM(llm_reply),
+        reranker,
+        CATALOG,
+    )
+
+
+def test_full_pipeline_scopes_searches_reranks_and_numbers_hits():
+    reply = json.dumps({"search_query": "ci jobs", "projects": ["g/p"], "chunk_kinds": ["ci_job"]})
+    reader = FakeReader(routes())
+    result = pipeline(reply, reader, ReverseReranker()).run("what ci jobs exist?", k=5)
+
+    assert result.intent.projects == ["g/p"] and result.candidate_count == 2
+    # BM25 and vector disagree, so RRF ties (c1 first by key); the reranker then puts c2 first
+    assert [h.chunk["key"] for h in result.hits] == ["c2", "c1"]
+    assert [h.n for h in result.hits] == [1, 2]
+    assert all(h.url.startswith("https://gitlab.com/g/p/-/blob/") for h in result.hits)
+    assert set(result.timings_ms) == {"intent", "filter", "search", "rerank", "traverse"}
+    # the filter query received the scope as parameters
+    filter_params = next(p for q, p in reader.calls if "RETURN c.key AS key LIMIT" in q)
+    assert filter_params["projects"] == ["g/p"]
+
+
+def test_without_a_reranker_the_fused_order_is_kept():
+    result = pipeline(json.dumps({"search_query": "ci jobs"})).run("q")
+    assert [h.chunk["key"] for h in result.hits] == ["c1", "c2"]
+
+
+def test_post_filter_keeps_only_matching_owner_nodes():
+    reply = json.dumps(
+        {
+            "search_query": "jobs",
+            "post_filters": [{"property": "stage", "op": "eq", "value": "test"}],
+        }
+    )
+    result = pipeline(reply).run("jobs in the test stage")
+    assert [h.chunk["job"] for h in result.hits] == ["test"]
+
+
+def test_property_filters_that_match_nothing_are_relaxed_and_reported():
+    reply = json.dumps(
+        {
+            "search_query": "jobs",
+            "post_filters": [{"property": "stage", "op": "eq", "value": "deploy"}],
+        }
+    )
+    result = pipeline(reply).run("jobs in the deploy stage")
+    assert len(result.hits) == 2
+    assert any("no hit satisfied" in n for n in result.notes)
+
+
+def test_empty_candidate_set_falls_back_to_unscoped_search():
+    reply = json.dumps({"search_query": "x", "projects": ["g/p"]})
+    reader = FakeReader(routes(allowed=()))
+    result = pipeline(reply, reader).run("q")
+    assert result.candidate_count is None
+    assert any("matched nothing" in n for n in result.notes)
+    assert any("queryNodes" in q for q in reader.queries())
+
+
+def test_runs_without_an_llm_as_plain_hybrid_search():
+    result = RetrievalPipeline(FakeReader(routes()), FakeEmbedder(), None, None, CATALOG).run("q")
+    assert result.hits and not result.intent.has_scope
+    assert any("no LLM" in n for n in result.intent.notes)
+
+
+def test_k_limits_the_hits():
+    result = pipeline(json.dumps({"search_query": "x"})).run("q", k=1)
+    assert len(result.hits) == 1

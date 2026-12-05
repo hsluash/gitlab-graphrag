@@ -35,14 +35,21 @@ class Settings(BaseSettings):
     neo4j_uri: str = ""
     neo4j_user: str = "neo4j"
     neo4j_password: SecretStr = SecretStr("")
-    neo4j_database: str = "neo4j"
+    # Empty means the server's home database, which is right for every AuraDB instance
+    # (newer instances name the database after the instance ID, not "neo4j").
+    neo4j_database: str = ""
 
     # Embeddings (local, via fastembed). The vector index dimension must match the model.
     embedding_model: str = "BAAI/bge-small-en-v1.5"
     embedding_dim: int = 384
 
-    # LLM
+    # LLM (any LiteLLM model string). The key is passed explicitly, not via os.environ.
     llm_model: str = "gemini/gemini-3.5-flash-lite"
+    gemini_api_key: SecretStr = SecretStr("")
+
+    # Retrieval
+    rerank_enabled: bool = True
+    rerank_model: str = "Xenova/ms-marco-MiniLM-L-6-v2"
 
     @property
     def mcp_args_list(self) -> list[str]:
