@@ -393,5 +393,68 @@ def serve(
         driver.close()
 
 
+@app.command("eval")
+def evaluate(
+    questions_file: Annotated[Path, typer.Option("--questions", help="Question set.")] = Path(
+        "eval/questions.yaml"
+    ),
+    variants: Annotated[
+        list[str] | None,
+        typer.Option("--variant", "-v", help="bm25|vector|hybrid|rerank|filter|full; repeatable."),
+    ] = None,
+    k: Annotated[int, typer.Option(help="Top-k for hit rates.")] = 8,
+    answers: Annotated[
+        bool, typer.Option(help="Generate and check answers in the full variant.")
+    ] = True,
+    delay: Annotated[float, typer.Option(help="Seconds between questions (rate limits).")] = 2.0,
+    out: Annotated[Path, typer.Option(help="Where to write the Markdown report.")] = Path(
+        "eval/results.md"
+    ),
+    check_labels_only: Annotated[
+        bool, typer.Option("--check-labels", help="Only verify expected files exist; no LLM.")
+    ] = False,
+) -> None:
+    """Run the labelled questions through each retrieval variant and write an ablation report."""
+    from gitlab_graphrag.eval.questions import load_questions
+    from gitlab_graphrag.eval.report import render_report
+    from gitlab_graphrag.eval.runner import VARIANTS, EvalRunner, check_labels, run_all
+
+    settings = get_settings()
+    questions = load_questions(questions_file)
+    chosen = variants or list(VARIANTS)
+    unknown = [v for v in chosen if v not in VARIANTS]
+    if unknown:
+        raise typer.BadParameter(f"unknown variants {unknown}; choose from {list(VARIANTS)}")
+    try:
+        driver, pipeline = build_answer_pipeline(settings, rerank=True)
+    except (ValueError, LLMError) as exc:
+        raise typer.BadParameter(str(exc)) from exc
+
+    with driver:
+        if check_labels_only:
+            missing = 0
+            for qid, label, count in check_labels(pipeline.retrieval.reader, questions):
+                missing += count == 0
+                typer.echo(f"{'OK     ' if count else 'MISSING'} {qid:32} {label}  ({count} files)")
+            typer.echo(f"\n{missing} expected files not found in the graph.")
+            raise typer.Exit(code=1 if missing else 0)
+
+        runner = EvalRunner(pipeline.retrieval, pipeline if answers else None, k=k)
+        results = run_all(
+            runner, questions, chosen, delay, progress=lambda m: typer.echo(m, err=True)
+        )
+    setup = {
+        "LLM": settings.llm_model,
+        "Embeddings": settings.embedding_model,
+        "Reranker": settings.rerank_model,
+        "Answers evaluated": "yes" if answers else "no (retrieval only)",
+    }
+    report = render_report(results, k, setup)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(report, encoding="utf-8")
+    typer.echo(report)
+    typer.echo(f"Written to {out}")
+
+
 if __name__ == "__main__":
     app()

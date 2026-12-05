@@ -1,0 +1,108 @@
+# Labelled evaluation questions. `expect` lists files a correct answer must come from; one
+# match in the top-k counts as a hit. Paths and projects are substrings.
+#
+# Verify the labels against your graph before trusting the numbers:
+#     graphrag eval --check-labels
+# A label that matches no File node is wrong and must be fixed.
+questions:
+  # --- code lookups (dbsystel/gitlab-ci-python-library) -----------------------------------
+  - id: docker-config-shell
+    type: code
+    question: How does the library turn the Docker client config into a shell command?
+    expect:
+      - {project: gitlab-ci-python-library, path: gcip/addons/container/config.py}
+
+  - id: docker-config-auth
+    type: code
+    question: How do I add registry credentials to the container client config?
+    expect:
+      - {project: gitlab-ci-python-library, path: gcip/addons/container/config.py}
+
+  - id: docker-push-job
+    type: code
+    question: Which class implements the job that pushes a container image with docker?
+    expect:
+      - {project: gitlab-ci-python-library, path: gcip/addons/container/jobs/docker.py}
+
+  - id: full-container-sequence
+    type: code
+    question: What does FullContainerSequence do and which arguments does it take?
+    expect:
+      - {project: gitlab-ci-python-library, path: gcip/addons/container/sequences/build.py}
+
+  - id: pages-job
+    type: code
+    question: Which job publishes documentation to GitLab Pages?
+    expect:
+      - {project: gitlab-ci-python-library, path: gcip/addons/gitlab/jobs/pages.py}
+
+  - id: library-own-pipeline
+    type: ci
+    question: How is the library's own CI pipeline defined?
+    expect:
+      - {project: gitlab-ci-python-library, path: .gitlab-ci.py}
+
+  - id: registries
+    type: code
+    question: Where are the container registries defined?
+    expect:
+      - {project: gitlab-ci-python-library, path: gcip/addons/container/registries.py}
+
+  - id: package-structure
+    type: lookup
+    question: How is the gcip package structured and what terminology does it use?
+    expect:
+      - {project: gitlab-ci-python-library, path: gcip/__init__.py}
+
+  # --- CI configuration (to-be-continuous/python) ---------------------------------------
+  - id: pytest-job
+    type: ci
+    question: Which job runs pytest in the Python template and how is it configured?
+    expect:
+      - {project: to-be-continuous/python, path: templates/gitlab-ci-python.yml}
+      - {project: to-be-continuous/python, path: README.md}
+
+  - id: publish-git-auth
+    type: ci
+    question: How does the py-publish job authenticate with git?
+    expect:
+      - {project: to-be-continuous/python, path: README.md}
+      - {project: to-be-continuous/python, path: templates/gitlab-ci-python.yml}
+
+  - id: global-config
+    type: lookup
+    question: Which variables configure the Python template globally?
+    expect:
+      - {project: to-be-continuous/python, path: README.md}
+
+  - id: codeartifact
+    type: lookup
+    question: How is the AWS CodeArtifact variant configured?
+    expect:
+      - {project: to-be-continuous/python, path: README.md}
+
+  # --- structural questions ---------------------------------------------------------------
+  - id: jobs-extending-template
+    type: structural
+    question: Which CI jobs extend a template?
+    expect:
+      - {project: to-be-continuous/python, path: templates/gitlab-ci-python.yml}
+
+  - id: jobs-extending-python-test
+    type: structural
+    question: Which jobs extend .python-test?
+    expect:
+      - {project: to-be-continuous/python, path: templates/gitlab-ci-python.yml}
+
+  - id: files-importing-requests
+    type: structural
+    question: How many python files import requests?
+    expect:
+      - {path: app.py, project: python-gitlab-ci-yml-test-project}
+
+  # --- sample projects -------------------------------------------------------------------
+  - id: getting-started-configure
+    type: lookup
+    question: How does the Python getting started guide say to configure the project?
+    expect:
+      - {project: gitlab-examples/python-getting-started, path: doc/index.md}
