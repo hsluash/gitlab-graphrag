@@ -58,23 +58,37 @@ def rrf_fuse(
 
 
 class HybridSearch:
-    def __init__(self, reader: GraphReader, embedder: Embedder, over_fetch: int = 300) -> None:
-        self.reader, self.embedder, self.over_fetch = reader, embedder, over_fetch
+    def __init__(
+        self,
+        reader: GraphReader,
+        embedder: Embedder,
+        over_fetch: int = 300,
+        max_fetch: int = 2400,
+    ) -> None:
+        self.reader, self.embedder = reader, embedder
+        self.over_fetch, self.max_fetch = over_fetch, max_fetch
 
     def bm25(self, query: str, allowed: list[str] | None, limit: int) -> list[tuple[str, float]]:
         text = escape_lucene(query)
         if not text:
             return []
-        rows = self.reader.run(
-            "CALL db.index.fulltext.queryNodes($index, $q, {limit: $fetch}) "
-            "YIELD node, score WHERE $allowed IS NULL OR node.key IN $allowed "
-            "RETURN node.key AS key, score ORDER BY score DESC LIMIT $limit",
-            index=FULLTEXT_INDEX,
-            q=text,
-            fetch=self.over_fetch,
-            allowed=allowed,
-            limit=limit,
-        )
+        # The index cannot be restricted to a scope, so ask for the top `fetch` overall and
+        # filter. If a scope leaves too few, widen the fetch (doubling) up to a cap.
+        fetch = self.over_fetch
+        while True:
+            rows = self.reader.run(
+                "CALL db.index.fulltext.queryNodes($index, $q, {limit: $fetch}) "
+                "YIELD node, score WHERE $allowed IS NULL OR node.key IN $allowed "
+                "RETURN node.key AS key, score ORDER BY score DESC LIMIT $limit",
+                index=FULLTEXT_INDEX,
+                q=text,
+                fetch=fetch,
+                allowed=allowed,
+                limit=limit,
+            )
+            if allowed is None or len(rows) >= limit or fetch >= self.max_fetch:
+                break
+            fetch = min(fetch * 2, self.max_fetch)
         return [(r["key"], r["score"]) for r in rows]
 
     def vector(self, query: str, allowed: list[str] | None, limit: int) -> list[tuple[str, float]]:

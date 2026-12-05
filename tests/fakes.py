@@ -100,13 +100,17 @@ class FakeReader:
 
 
 class FakeLLM:
-    def __init__(self, reply="{}", error=None):
-        self.reply, self.error, self.prompts = reply, error, []
+    """Replies with a fixed string, or with responder(system, user, json_mode) when given."""
+
+    def __init__(self, reply="{}", error=None, responder=None):
+        self.reply, self.error, self.responder, self.prompts = reply, error, responder, []
 
     def complete(self, system, user, *, json_mode=False):
         self.prompts.append((system, user))
         if self.error:
             raise self.error
+        if self.responder:
+            return self.responder(system, user, json_mode)
         return self.reply
 
 

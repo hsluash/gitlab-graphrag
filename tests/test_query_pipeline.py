@@ -24,7 +24,7 @@ def chunk(key, kind="ci_job", job_name="build"):
         "start_line": start,
         "end_line": start + 4,
         "text": f"{job_name}:\n  script: [make]",
-        "url": f"https://gitlab.com/g/p/-/blob/{'a' * 40}/.gitlab-ci.yml#L1-5",
+        "url": f"https://gitlab.com/g/p/-/blob/{'a' * 40}/.gitlab-ci.yml#L{start}-{start + 4}",
         "language": "yaml",
         "symbol": None,
         "job": job_name,

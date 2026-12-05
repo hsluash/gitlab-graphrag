@@ -51,3 +51,23 @@ def test_fetch_chunks_keys_by_chunk_key():
     reader = FakeReader([("MATCH (c:Chunk)", [{"chunk": {"key": "k1", "path": "a"}}])])
     assert fetch_chunks(reader, ["k1"]) == {"k1": {"key": "k1", "path": "a"}}
     assert fetch_chunks(reader, []) == {}
+
+
+def test_bm25_widens_the_fetch_until_a_scoped_query_has_enough_hits():
+    def answer(params):
+        # only a fetch of 1200+ reaches the in-scope chunks
+        return [{"key": "k1", "score": 1.0}] * 3 if params["fetch"] >= 1200 else []
+
+    reader = FakeReader([("fulltext.queryNodes", answer)])
+    out = HybridSearch(reader, FakeEmbedder()).bm25("pytest", ["k1"], 3)
+    assert len(out) == 3
+    assert [p["fetch"] for _, p in reader.calls] == [300, 600, 1200]
+
+
+def test_bm25_widening_stops_at_the_cap_and_never_for_unscoped_queries():
+    reader = FakeReader([("fulltext.queryNodes", [])])
+    HybridSearch(reader, FakeEmbedder()).bm25("pytest", ["k1"], 3)
+    assert [p["fetch"] for _, p in reader.calls] == [300, 600, 1200, 2400]
+    reader.calls.clear()
+    HybridSearch(reader, FakeEmbedder()).bm25("pytest", None, 3)
+    assert len(reader.calls) == 1
