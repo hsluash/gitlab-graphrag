@@ -7,7 +7,7 @@ stored in the graph at ingestion (a permalink at the pinned commit).
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from gitlab_graphrag.query.pipeline import Retrieval
 
@@ -15,6 +15,7 @@ CHUNK_CHARS = 1200
 NODE_SCRIPT_LINES = 3
 MAX_NODE_EVIDENCE = 20
 MAX_ROW_EVIDENCE = 25
+MAX_SAMPLE_URLS = 5
 VALUE_CHARS = 160
 
 
@@ -31,6 +32,7 @@ class Evidence:
 class EvidenceSet:
     items: list[Evidence]
     relations: list[str]  # "[3] -[EXTENDS]-> [5]" lines
+    notes: list[str] = field(default_factory=list)  # e.g. "showing 25 of 31 graph rows"
 
     def by_number(self) -> dict[int, Evidence]:
         return {e.n: e for e in self.items}
@@ -61,6 +63,30 @@ def node_text(node: dict) -> str:
     if script:
         bits.append("script: " + " | ".join(_clip(x, 80) for x in script[:NODE_SCRIPT_LINES]))
     return "; ".join(bits)
+
+
+_NAME_KEYS = ("job", "name", "file", "symbol", "path", "project")
+
+
+def row_title(row: dict) -> str:
+    """A readable citation title for a graph query row: its first name-like column."""
+    for key in _NAME_KEYS:
+        if row.get(key):
+            return f"graph query: {_clip(row[key], 80)}"
+    return f"graph query: {row_text(row)[:70]}" if row else "graph query result"
+
+
+def row_urls(row: dict) -> list[str]:
+    """Links in a result row: a `url` column or any `*_url` / `*_urls` column (string or list).
+    Aggregates like count(...) usually return a sample of urls beside the number."""
+    urls: list[str] = []
+    for key, value in row.items():
+        if not (key.lower() == "url" or key.lower().endswith(("_url", "_urls", "urls"))):
+            continue
+        for item in value if isinstance(value, list) else [value]:
+            if isinstance(item, str) and item.startswith("http") and item not in urls:
+                urls.append(item)
+    return urls
 
 
 def row_text(row: dict) -> str:
@@ -105,8 +131,28 @@ def build_evidence(retrieval: Retrieval, rows: list[dict] | None = None) -> Evid
         if e.src in retrieval.subgraph.nodes and e.dst in retrieval.subgraph.nodes
     ]
 
-    for row in (rows or [])[:MAX_ROW_EVIDENCE]:
+    notes: list[str] = []
+    rows = rows or []
+    if len(rows) > MAX_ROW_EVIDENCE:
+        notes.append(
+            f"The graph query returned {len(rows)} rows; only the first {MAX_ROW_EVIDENCE} are "
+            "shown below, so say 'at least' when counting from them."
+        )
+    for row in rows[:MAX_ROW_EVIDENCE]:
         number += 1
-        url = next((str(v) for k, v in row.items() if k.lower() == "url" and v), None)
-        items.append(Evidence(number, "row", "graph query result", row_text(row), url))
-    return EvidenceSet(items, relations)
+        urls = row_urls(row)
+        items.append(
+            Evidence(number, "row", row_title(row), row_text(row), urls[0] if urls else None)
+        )
+        for extra in urls[1:MAX_SAMPLE_URLS]:  # sample links from an aggregate row
+            number += 1
+            items.append(
+                Evidence(
+                    number,
+                    "row",
+                    f"graph query sample: {extra.rsplit('/', 1)[-1]}",
+                    f"sample of the {row_title(row)} result",
+                    extra,
+                )
+            )
+    return EvidenceSet(items, relations, notes)

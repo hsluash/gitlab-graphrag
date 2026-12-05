@@ -129,3 +129,59 @@ def test_evidence_numbers_match_hit_numbers_and_relations_use_them():
 
 def test_catalog_import_is_used():
     assert isinstance(CATALOG, Catalog)
+
+
+def test_citations_are_renumbered_contiguously_in_order_of_appearance():
+    from gitlab_graphrag.query.answer import renumber
+
+    text, mapping = renumber("A [7]. B [2][7]. C [5, 2].", [7, 2, 5])
+    assert text == "A [1]. B [2][1]. C [3][2]."
+    assert mapping == {7: 1, 2: 2, 5: 3}
+
+
+def test_final_answer_numbers_and_sources_agree():
+    result = make_pipeline(llm_with("Tests run pytest [2]. The build runs make [1].")).ask("q")
+    assert result.text == "Tests run pytest [1]. The build runs make [2]."
+    by_n = {c.n: c.url for c in result.citations}
+    assert by_n == {1: URL_TEST, 2: URL_BUILD}
+
+
+def test_graph_rows_get_readable_titles_and_truncation_is_disclosed():
+    from gitlab_graphrag.query.evidence import MAX_ROW_EVIDENCE, row_title
+
+    assert row_title({"job": "py-lint", "url": "u"}) == "graph query: py-lint"
+    assert row_title({"count": 3}) == "graph query: count=3"
+    assert row_title({}) == "graph query result"
+    retrieved = make_pipeline(llm_with("x")).retrieval.run("q")
+    rows = [{"job": f"j{i}", "url": f"u{i}"} for i in range(MAX_ROW_EVIDENCE + 5)]
+    evidence = build_evidence(retrieved, rows)
+    assert sum(1 for e in evidence.items if e.kind == "row") == MAX_ROW_EVIDENCE
+    assert "returned 30 rows" in build_prompt("q", evidence)
+
+
+def test_timings_include_graph_query_and_answer_stages():
+    def responder(system, user, json_mode):
+        if not json_mode:
+            return "ok [1]."
+        if "read-only Cypher" in system:
+            return json.dumps({"cypher": "MATCH (j:Job) RETURN j.name AS job"})
+        return json.dumps({"search_query": "x", "question_type": "structural"})
+
+    result = make_pipeline(FakeLLM(responder=responder), structural=True).ask("q")
+    assert {"graph_query", "answer"} <= set(result.retrieval.timings_ms)
+
+
+def test_aggregate_rows_with_url_lists_become_linked_evidence():
+    from gitlab_graphrag.query.evidence import row_title, row_urls
+
+    row = {"files": 1, "sample_urls": ["https://gitlab.com/a#L1", "https://gitlab.com/b#L2"]}
+    assert row_urls(row) == ["https://gitlab.com/a#L1", "https://gitlab.com/b#L2"]
+    assert row_title(row).startswith("graph query: files=1")
+    assert row_urls({"url": "https://gitlab.com/x", "note": "https://elsewhere"}) == [
+        "https://gitlab.com/x"
+    ]
+    retrieved = make_pipeline(llm_with("x")).retrieval.run("q")
+    evidence = build_evidence(retrieved, [row])
+    rows = [e for e in evidence.items if e.kind == "row"]
+    assert [e.url for e in rows] == ["https://gitlab.com/a#L1", "https://gitlab.com/b#L2"]
+    assert all(e.url for e in rows)

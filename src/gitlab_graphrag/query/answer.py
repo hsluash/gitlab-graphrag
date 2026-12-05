@@ -8,6 +8,7 @@ attached from the graph afterwards, never taken from the model's text.
 from __future__ import annotations
 
 import re
+import time
 from dataclasses import dataclass, field
 
 from gitlab_graphrag.llm import LLM, LLMError
@@ -48,27 +49,41 @@ class Citation:
 @dataclass
 class Validation:
     text: str
-    cited: list[int]
+    cited: list[int]  # sorted, unique
     invalid: list[int]
     uncited_sentences: int
+    order: list[int] = field(default_factory=list)  # first appearance in the text
 
 
 def validate_citations(text: str, valid_numbers: set[int]) -> Validation:
     """Strip citations to evidence that does not exist; report what is left."""
     invalid: list[int] = []
     cited: list[int] = []
+    order: list[int] = []
 
     def fix(match: re.Match) -> str:
         numbers = [int(n) for n in re.split(r"\s*,\s*", match.group(1))]
         good = [n for n in numbers if n in valid_numbers]
         invalid.extend(n for n in numbers if n not in valid_numbers)
         cited.extend(good)
+        order.extend(n for n in good if n not in order)
         return "".join(f"[{n}]" for n in good)
 
     cleaned = _CITATION.sub(fix, text).strip()
     sentences = [s for s in _SENTENCE.split(cleaned) if len(s.strip()) > 25]
     uncited = sum(1 for s in sentences if not _CITATION.search(s) and "[" not in s)
-    return Validation(cleaned, sorted(set(cited)), sorted(set(invalid)), uncited)
+    return Validation(cleaned, sorted(set(cited)), sorted(set(invalid)), uncited, order)
+
+
+def renumber(text: str, order: list[int]) -> tuple[str, dict[int, int]]:
+    """Make the citations in the final answer run 1, 2, 3... in order of appearance."""
+    mapping = {old: new for new, old in enumerate(order, start=1)}
+    return _CITATION.sub(
+        lambda m: "".join(
+            f"[{mapping[int(n)]}]" for n in re.split(r"\s*,\s*", m.group(1)) if int(n) in mapping
+        ),
+        text,
+    ), mapping
 
 
 def build_prompt(question: str, evidence: EvidenceSet) -> str:
@@ -78,6 +93,8 @@ def build_prompt(question: str, evidence: EvidenceSet) -> str:
     if evidence.relations:
         parts.append("GRAPH RELATIONSHIPS:")
         parts.extend(evidence.relations)
+    if evidence.notes:
+        parts.append("\nNOTE: " + " ".join(evidence.notes))
     return "\n".join(parts)
 
 
@@ -108,7 +125,9 @@ class AnswerPipeline:
         rows: list[dict] = []
         cypher = None
         if self.structural and retrieved.intent.question_type == "structural":
+            started = time.perf_counter()
             result = self.structural.run(question)
+            retrieved.timings_ms["graph_query"] = round((time.perf_counter() - started) * 1000)
             rows, cypher = result.rows, result.cypher
             notes.extend(result.notes)
 
@@ -116,9 +135,14 @@ class AnswerPipeline:
         if not evidence.items:
             return Answer(question, NOT_FOUND_TEXT, [], False, retrieved, cypher, notes)
 
+        started = time.perf_counter()
         text, validation, grounded = self._generate(question, evidence, notes)
+        retrieved.timings_ms["answer"] = round((time.perf_counter() - started) * 1000)
+        text, mapping = renumber(text, validation.order)
         by_number = evidence.by_number()
-        citations = [Citation(n, by_number[n].title, by_number[n].url) for n in validation.cited]
+        citations = [
+            Citation(new, by_number[old].title, by_number[old].url) for old, new in mapping.items()
+        ]
         return Answer(question, text, citations, grounded, retrieved, cypher, notes)
 
     def _generate(
@@ -132,7 +156,8 @@ class AnswerPipeline:
                 raw = self.llm.complete(SYSTEM_PROMPT, prompt).strip()
             except LLMError as exc:
                 notes.append(f"answer generation failed: {exc}")
-                return self._extractive(evidence), validation, False
+                listing = self._extractive(evidence)
+                return listing, validate_citations(listing, valid), False
             if raw.startswith(NOT_FOUND_MARK):
                 return NOT_FOUND_TEXT, Validation(NOT_FOUND_TEXT, [], [], 0), False
             validation = validate_citations(raw, valid)
