@@ -31,7 +31,9 @@ that appear in EVIDENCE.
 - Use GRAPH RELATIONSHIPS for questions about what extends, needs, imports or includes what; \
 they are also citable through the numbers they contain.
 - Never write URLs, file paths you were not given, or details not in the evidence.
-- If the evidence does not answer the question, reply with exactly {NOT_FOUND_MARK} alone.
+- If the evidence only partly answers, or answers a nearby question, say what it does show \
+(cited) and say plainly what is missing or differs from what was asked. Do not stretch it.
+- Reply with exactly {NOT_FOUND_MARK} alone only if nothing in the evidence is relevant.
 - Be concise: a direct answer first, then supporting detail. Use a short list for several items.
 """
 
