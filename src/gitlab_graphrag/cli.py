@@ -350,8 +350,21 @@ def ask(
         answer = pipeline.ask(question, k=k)
     if explain:
         typer.echo("INTENT\n" + answer.retrieval.intent.model_dump_json(indent=2))
+        compiled = answer.retrieval.compiled
+        if compiled:
+            typer.echo(
+                f"\nCYPHER FILTER ({answer.retrieval.candidate_count} candidates)\n"
+                f"{compiled.cypher}\n{compiled.params}"
+            )
         if answer.cypher:
             typer.echo(f"\nGRAPH QUERY\n{answer.cypher}")
+        if answer.evidence:
+            typer.echo("\nEVIDENCE SHOWN TO THE MODEL")
+            for e in answer.evidence.items:
+                preview = " ".join(e.text.split())[:110]
+                typer.echo(f"[{e.n}] {e.title}\n      {preview}")
+            for relation in answer.evidence.relations:
+                typer.echo(f"  {relation}")
         typer.echo(f"\nTIMINGS ms: {answer.retrieval.timings_ms}")
         for note in answer.notes:
             typer.echo(f"NOTE: {note}")

@@ -107,6 +107,11 @@ class Answer:
     retrieval: Retrieval
     cypher: str | None = None
     notes: list[str] = field(default_factory=list)
+    evidence: EvidenceSet | None = None  # what the model was shown
+    related: list[Citation] = field(default_factory=list)  # closest matches when not found
+
+
+RELATED_COUNT = 3
 
 
 class AnswerPipeline:
@@ -133,7 +138,7 @@ class AnswerPipeline:
 
         evidence = build_evidence(retrieved, rows)
         if not evidence.items:
-            return Answer(question, NOT_FOUND_TEXT, [], False, retrieved, cypher, notes)
+            return Answer(question, NOT_FOUND_TEXT, [], False, retrieved, cypher, notes, evidence)
 
         started = time.perf_counter()
         text, validation, grounded = self._generate(question, evidence, notes)
@@ -143,7 +148,13 @@ class AnswerPipeline:
         citations = [
             Citation(new, by_number[old].title, by_number[old].url) for old, new in mapping.items()
         ]
-        return Answer(question, text, citations, grounded, retrieved, cypher, notes)
+        related: list[Citation] = []
+        if text == NOT_FOUND_TEXT:
+            linked = [e for e in evidence.items if e.url][:RELATED_COUNT]
+            related = [Citation(i, e.title, e.url) for i, e in enumerate(linked, start=1)]
+        return Answer(
+            question, text, citations, grounded, retrieved, cypher, notes, evidence, related
+        )
 
     def _generate(
         self, question: str, evidence: EvidenceSet, notes: list[str]
@@ -191,7 +202,11 @@ def render(answer: Answer) -> str:
         lines.append("Sources:")
         for c in answer.citations:
             lines.append(f"[{c.n}] {c.title}" + (f"\n    {c.url}" if c.url else ""))
-    if not answer.grounded:
+    if answer.related and not answer.citations:
+        lines.append("Closest matches I found (not used to answer):")
+        for c in answer.related:
+            lines.append(f"- {c.title}\n    {c.url}")
+    if not answer.grounded and answer.text != NOT_FOUND_TEXT:
         lines.append("\n(Not fully grounded: check the sources before relying on this.)")
     return "\n".join(lines)
 
