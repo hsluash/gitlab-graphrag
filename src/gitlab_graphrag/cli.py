@@ -12,6 +12,7 @@ import typer
 
 from gitlab_graphrag.config import get_settings
 from gitlab_graphrag.ingest.pipeline import IngestOptions, PrivateProjectError, ingest_project
+from gitlab_graphrag.ingest.ratelimit import RateLimiter
 from gitlab_graphrag.ingest.source import GitLabSource
 from gitlab_graphrag.mcp_client import connect
 
@@ -60,14 +61,16 @@ async def _ingest(projects: list[str], membership: bool, include_private: bool) 
     )
     failures = 0
     async with connect(settings) as client:
-        source = GitLabSource(client)
+        source = GitLabSource(client, limiter=RateLimiter(settings.ingest_requests_per_minute))
         if membership:
             found = await source.discover_member_projects()
             typer.echo(f"{len(found)} projects visible to the token via membership.")
             projects = [p.path_with_namespace for p in found] + projects
         for path in dict.fromkeys(projects):  # de-duplicate, keep order
             try:
-                stats = await ingest_project(source, path, options)
+                stats = await ingest_project(
+                    source, path, options, progress=lambda m: typer.echo(m, err=True)
+                )
                 typer.echo(stats.summary())
             except PrivateProjectError as exc:
                 failures += 1

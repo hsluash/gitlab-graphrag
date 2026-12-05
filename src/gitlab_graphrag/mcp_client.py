@@ -12,6 +12,7 @@ import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from mcp import ClientSession, StdioServerParameters
@@ -97,12 +98,22 @@ class GitLabMCP:
 
 @asynccontextmanager
 async def connect(settings: Settings) -> AsyncIterator[GitLabMCP]:
-    """Start the MCP server as a subprocess and yield an initialised client."""
+    """Start the MCP server as a subprocess and yield an initialised client.
+
+    The server's own log output goes to `<cache_dir>/mcp-server.log` instead of the
+    terminal, where it would bury our messages.
+    """
     params = StdioServerParameters(
         command=settings.mcp_command,
         args=settings.mcp_args_list,
         env=server_env(settings),
     )
-    async with stdio_client(params) as (read, write), ClientSession(read, write) as session:
-        await session.initialize()
-        yield GitLabMCP(session)
+    log_path = Path(settings.cache_dir) / "mcp-server.log"
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    with log_path.open("a", encoding="utf-8") as errlog:
+        async with (
+            stdio_client(params, errlog=errlog) as (read, write),
+            ClientSession(read, write) as session,
+        ):
+            await session.initialize()
+            yield GitLabMCP(session)
