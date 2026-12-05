@@ -15,6 +15,7 @@ from gitlab_graphrag.ingest.pipeline import IngestOptions, PrivateProjectError, 
 from gitlab_graphrag.ingest.ratelimit import RateLimiter
 from gitlab_graphrag.ingest.source import GitLabSource
 from gitlab_graphrag.mcp_client import connect
+from gitlab_graphrag.parse.project import parse_project, read_snapshot, snapshot_files
 
 log = logging.getLogger(__name__)
 
@@ -130,6 +131,43 @@ def mcp_probe(
     reading files, so the ingester can be written against what the server really offers.
     """
     asyncio.run(_probe(call, args, max_chars))
+
+
+@app.command("parse")
+def parse(
+    show: Annotated[
+        str | None, typer.Option(help="Print the parsed details of files whose path contains this.")
+    ] = None,
+) -> None:
+    """Parse the ingested snapshots and report symbols, CI jobs, chunks and any problems."""
+    settings = get_settings()
+    directory = Path(settings.data_dir) / "snapshots"
+    paths = list(snapshot_files(directory))
+    if not paths:
+        raise typer.BadParameter(f"No snapshots in {directory}. Run `graphrag ingest` first.")
+    problems = 0
+    for path in paths:
+        header, files = read_snapshot(path)
+        project = parse_project(header, files)
+        symbols = sum(len(f.symbols) for f in project.files)
+        chunks = sum(len(f.chunks) for f in project.files)
+        ci_files = [f for f in project.files if f.ci]
+        jobs = sum(len(f.ci.jobs) for f in ci_files if f.ci)
+        includes = [i for f in ci_files if f.ci for i in f.ci.includes]
+        unresolved = sum(1 for i in includes if not i.resolved)
+        typer.echo(
+            f"{project.project}: {len(project.files)} files, {symbols} symbols, "
+            f"{chunks} chunks, {len(ci_files)} CI files with {jobs} jobs, "
+            f"{len(includes)} includes ({unresolved} external)"
+        )
+        for f in project.files:
+            if f.parse_error:
+                problems += 1
+                typer.echo(f"  PARSE ISSUE {f.path}: {f.parse_error}", err=True)
+            if show and show in f.path:
+                typer.echo(f.model_dump_json(indent=2, exclude={"chunks"}))
+                typer.echo(f"  ({len(f.chunks)} chunks)")
+    typer.echo(f"{len(paths)} projects parsed, {problems} files with issues.")
 
 
 if __name__ == "__main__":
