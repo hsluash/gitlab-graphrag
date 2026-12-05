@@ -4,7 +4,7 @@ A knowledge graph and GraphRAG assistant over GitLab repositories. It ingests co
 configuration through an MCP server, stores them in Neo4j, and answers natural-language
 questions with citations that link to the exact file and lines.
 
-Status: **M2 - retrieval pipeline.** See `docs/design.md` for the architecture and the
+Status: **M3 - cited answers and API.** See `docs/design.md` for the architecture and the
 reasons behind each choice.
 
 ## Setup
@@ -100,6 +100,23 @@ Prints the hits with `file:lines` and a GitLab permalink at the pinned commit, p
 traversed subgraph. `--explain` shows the parsed intent, the Cypher filter and its parameters,
 and per-stage timings. The first run downloads the reranker (about 80 MB).
 Answer generation with citations is the next milestone.
+
+## Ask a question
+
+```bash
+graphrag ask "which CI jobs extend a template?" --explain
+graphrag ask "how does the python library read its configuration?"
+graphrag serve                     # HTTP API on http://127.0.0.1:8000, docs at /docs
+```
+
+```bash
+curl -s localhost:8000/ask -H 'content-type: application/json' \
+  -d '{"question": "which jobs run in the test stage?", "explain": true}'
+```
+
+Answers cite their evidence as `[n]`; each number maps to a GitLab permalink at the pinned
+commit (file and line range). Citations to evidence that does not exist are removed, and an
+answer with no valid citation is flagged as not grounded.
 
 ## Development
 
