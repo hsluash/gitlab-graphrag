@@ -56,6 +56,31 @@ It is not free: it adds CPU latency, and on a small corpus the gain can be modes
 a switch in config (`rerank.enabled`), and the evaluation compares hybrid vs hybrid +
 rerank on the same questions. The claim in the README will be whatever that run shows.
 
+## Ingestion
+
+Ingestion is a separate stage that writes a JSONL snapshot (`data/snapshots/`). Parsing and
+graph building read the snapshot, so they can be developed and re-run without touching
+GitLab, and the slow, rate-limited step happens once.
+
+What the real MCP server and real projects taught us:
+
+- **The tree must be requested with `pagination: "keyset"`.** Otherwise the server returns a
+  bare array with no way to fetch the next page. Offset pagination is handled as a fallback.
+- **The tree's blob id is the cache key.** It is the git SHA of the file's bytes, so a cache
+  hit is always correct and re-runs download only changed files.
+- **Public repos contain secrets.** `gitlab-examples/python-getting-started` commits a
+  `.env` file. Ingestion denies secret-looking names, and scans content for private keys and
+  tokens, because everything ingested is later stored in Neo4j and may be sent to an LLM.
+- **Private repos are refused by default.** A "membership" scan would include private code,
+  which should not go through a free LLM tier, and whose citation links would not open for a
+  reviewer. `--include-private` is an explicit opt-in.
+- **Not every pipeline is in the YAML.** One demo project's `.gitlab-ci.yml` only includes
+  GitLab's built-in `Python.gitlab-ci.yml` template, which is not in the repo; another
+  generates its pipeline dynamically. The CI parser (next milestone) models an `Include`
+  with a `resolved` flag instead of pretending the template is there.
+- **The per-project file cap keeps CI files, READMEs and source first**, so a large repo is
+  truncated by usefulness, not alphabetically.
+
 ## Evaluation (planned)
 
 15-20 questions over the demo repos with gold file and line citations. Compare BM25 only,

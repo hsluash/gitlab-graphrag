@@ -4,7 +4,7 @@ A knowledge graph and GraphRAG assistant over GitLab repositories. It ingests co
 configuration through an MCP server, stores them in Neo4j, and answers natural-language
 questions with citations that link to the exact file and lines.
 
-Status: **M0 - scaffold and MCP spike.** See `docs/design.md` for the architecture and the
+Status: **M1a - ingestion through MCP.** See `docs/design.md` for the architecture and the
 reasons behind each choice.
 
 ## Setup
@@ -37,6 +37,25 @@ graphrag mcp-probe --call list_projects --args '{"membership": true, "per_page":
 ```
 
 The tool names printed here decide how the ingester is written in the next milestone.
+
+## Ingest repositories
+
+```bash
+graphrag ingest                       # projects listed in configs/projects.txt
+graphrag ingest -p group/project      # or name projects explicitly
+```
+
+This reads each project through MCP at a pinned commit and writes
+`data/snapshots/<project>.jsonl` (one line per file, with a permalink for citations).
+Downloads are cached by git blob SHA in `.cache/`, so a second run only fetches what changed.
+
+Safety defaults:
+- **Public projects only.** Private code would be stored in Neo4j and sent to the LLM, and its
+  citation links would not open for a reviewer. `--include-private` overrides this on purpose.
+- **Secret-looking files are never ingested**: `.env`, keys, credentials, and any file whose
+  content contains a private key or an access token.
+- `--membership` also ingests every project your token can see (still public-only unless
+  combined with `--include-private`).
 
 ## Development
 
