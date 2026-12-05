@@ -13,12 +13,16 @@ import typer
 from gitlab_graphrag.config import get_settings
 from gitlab_graphrag.graph.embed import FastEmbedder, embed_in_batches, embedding_text
 from gitlab_graphrag.graph.loader import GraphLoader, connect_driver
+from gitlab_graphrag.graph.reader import GraphReader
 from gitlab_graphrag.graph.rows import build_rows
 from gitlab_graphrag.ingest.pipeline import IngestOptions, PrivateProjectError, ingest_project
 from gitlab_graphrag.ingest.ratelimit import RateLimiter
 from gitlab_graphrag.ingest.source import GitLabSource
+from gitlab_graphrag.llm import LLMError, make_llm
 from gitlab_graphrag.mcp_client import connect
 from gitlab_graphrag.parse.project import parse_project, read_snapshot, snapshot_files
+from gitlab_graphrag.query.pipeline import RetrievalPipeline
+from gitlab_graphrag.query.rerank import CrossEncoderReranker, NoopReranker
 
 log = logging.getLogger(__name__)
 
@@ -197,7 +201,7 @@ def neo4j_check() -> None:
         info = loader.server_info()
         typer.echo(
             f"Connected: {info.get('name')} {info.get('version')} ({info.get('edition')}), "
-            f"database '{settings.neo4j_database}'."
+            f"database '{settings.neo4j_database or 'default'}'."
         )
         count = loader.ensure_schema()
         typer.echo(f"Schema ready: {count} constraints/indexes, all online.")
@@ -269,6 +273,59 @@ def graph_stats() -> None:
     for row in stats["indexes"]:
         typer.echo(f"  {row['name']} ({row['type']}): {row['state']}")
     typer.echo(f"Chunks without embedding: {stats['chunks_without_embedding']}")
+
+
+@app.command("search")
+def search(
+    question: Annotated[str, typer.Argument(help="Natural-language question.")],
+    k: Annotated[int, typer.Option(help="Number of hits to return.")] = 8,
+    rerank: Annotated[
+        bool | None, typer.Option("--rerank/--no-rerank", help="Override RERANK_ENABLED.")
+    ] = None,
+    explain: Annotated[bool, typer.Option(help="Show intent, Cypher filter and timings.")] = False,
+) -> None:
+    """Retrieve the evidence for a question: filter, hybrid search, rerank, subgraph."""
+    settings = get_settings()
+    try:
+        driver = connect_driver(settings)
+        llm = make_llm(settings)
+    except (ValueError, LLMError) as exc:
+        raise typer.BadParameter(str(exc)) from exc
+
+    use_rerank = settings.rerank_enabled if rerank is None else rerank
+    with driver:
+        pipeline = RetrievalPipeline(
+            GraphReader(driver, settings.neo4j_database),
+            FastEmbedder(settings.embedding_model, settings.embedding_dim),
+            llm,
+            CrossEncoderReranker(settings.rerank_model) if use_rerank else NoopReranker(),
+        )
+        result = pipeline.run(question, k=k)
+
+    if explain:
+        typer.echo("INTENT\n" + result.intent.model_dump_json(indent=2))
+        if result.compiled:
+            typer.echo(f"\nCYPHER FILTER ({result.candidate_count} candidates)")
+            typer.echo(f"{result.compiled.cypher}\n{result.compiled.params}")
+        typer.echo(f"\nTIMINGS ms: {result.timings_ms}  rerank={'on' if use_rerank else 'off'}")
+    for note in result.notes:
+        typer.echo(f"NOTE: {note}", err=True)
+    typer.echo("\nHITS")
+    for h in result.hits:
+        c = h.chunk
+        typer.echo(
+            f"[{h.n}] {c['project']}  {c['path']}:{c['start_line']}-{c['end_line']}  "
+            f"({c['kind']} {c.get('name') or ''})\n"
+            f"    rrf={h.rrf:.4f} bm25#{h.bm25_rank} vec#{h.vector_rank} "
+            f"rerank={h.rerank_score:.3f}\n    {c['url']}"
+        )
+    graph = result.subgraph
+    typer.echo(f"\nSUBGRAPH: {len(graph.nodes)} nodes, {len(graph.edges)} edges")
+    for e in graph.edges:
+        typer.echo(
+            f"  ({graph.nodes[e.src].get('name') or e.src}) -[{e.rel}]-> "
+            f"({graph.nodes[e.dst].get('name') or e.dst})"
+        )
 
 
 if __name__ == "__main__":

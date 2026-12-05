@@ -166,3 +166,16 @@ def test_stats_collects_counts_from_the_database():
     assert stats["labels"][0]["count"] == 2
     assert stats["chunks_without_embedding"] == 0
     assert stats["repos"][0]["project"] == "g/p"
+
+
+def test_empty_database_name_selects_the_home_database():
+    seen = []
+
+    class Recording(FakeDriver):
+        def session(self, database=None):
+            seen.append(database)
+            return super().session(database)
+
+    GraphLoader(Recording()).stats()
+    GraphLoader(Recording(), database="ab12cd34").stats()
+    assert seen == [None, "ab12cd34"]
