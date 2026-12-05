@@ -4,7 +4,7 @@ A knowledge graph and GraphRAG assistant over GitLab repositories. It ingests co
 configuration through an MCP server, stores them in Neo4j, and answers natural-language
 questions with citations that link to the exact file and lines.
 
-Status: **M1c - graph loader.** See `docs/design.md` for the architecture and the
+Status: **M2 - retrieval pipeline.** See `docs/design.md` for the architecture and the
 reasons behind each choice.
 
 ## Setup
@@ -88,6 +88,18 @@ graph without vectors, `--only <project>` reloads a single project. Loads are id
 project: its nodes are deleted and rewritten, so re-running after a new commit leaves nothing
 stale. AuraDB Free allows 200k nodes and 400k relationships; the four sample projects use a
 small fraction of that.
+
+## Search (retrieval only)
+
+```bash
+graphrag search "which CI jobs extend a template and run in the test stage?" --explain
+graphrag search "how does the library read its configuration?" --no-rerank
+```
+
+Prints the hits with `file:lines` and a GitLab permalink at the pinned commit, plus the
+traversed subgraph. `--explain` shows the parsed intent, the Cypher filter and its parameters,
+and per-stage timings. The first run downloads the reranker (about 80 MB).
+Answer generation with citations is the next milestone.
 
 ## Development
 
