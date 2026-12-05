@@ -4,7 +4,7 @@ A knowledge graph and GraphRAG assistant over GitLab repositories. It ingests co
 configuration through an MCP server, stores them in Neo4j, and answers natural-language
 questions with citations that link to the exact file and lines.
 
-Status: **M1b - parsers.** See `docs/design.md` for the architecture and the
+Status: **M1c - graph loader.** See `docs/design.md` for the architecture and the
 reasons behind each choice.
 
 ## Setup
@@ -74,6 +74,20 @@ Parsing reads the snapshots offline (no GitLab, no network). It extracts Python 
 imports, GitLab CI stages/jobs/`needs`/`extends`/includes, and Markdown sections, and cuts every
 file into line-range chunks that carry a permalink. Imports and CI includes that point at files
 in the same repository are resolved; anything else is recorded as external.
+
+## Load the graph into Neo4j
+
+```bash
+graphrag neo4j-check      # verifies the connection, creates constraints and indexes
+graphrag load             # parses snapshots, embeds chunks locally, writes the graph
+graphrag graph-stats      # node / relationship / index counts, no secrets in the output
+```
+
+The first `load` downloads the embedding model (about 130 MB) once. `--no-embed` loads the
+graph without vectors, `--only <project>` reloads a single project. Loads are idempotent per
+project: its nodes are deleted and rewritten, so re-running after a new commit leaves nothing
+stale. AuraDB Free allows 200k nodes and 400k relationships; the four sample projects use a
+small fraction of that.
 
 ## Development
 

@@ -11,6 +11,9 @@ from typing import Annotated
 import typer
 
 from gitlab_graphrag.config import get_settings
+from gitlab_graphrag.graph.embed import FastEmbedder, embed_in_batches, embedding_text
+from gitlab_graphrag.graph.loader import GraphLoader, connect_driver
+from gitlab_graphrag.graph.rows import build_rows
 from gitlab_graphrag.ingest.pipeline import IngestOptions, PrivateProjectError, ingest_project
 from gitlab_graphrag.ingest.ratelimit import RateLimiter
 from gitlab_graphrag.ingest.source import GitLabSource
@@ -168,6 +171,104 @@ def parse(
                 typer.echo(f.model_dump_json(indent=2, exclude={"chunks"}))
                 typer.echo(f"  ({len(f.chunks)} chunks)")
     typer.echo(f"{len(paths)} projects parsed, {problems} files with issues.")
+
+
+def _loader(driver) -> GraphLoader:
+    settings = get_settings()
+    return GraphLoader(
+        driver,
+        database=settings.neo4j_database,
+        embedding_dim=settings.embedding_dim,
+        progress=typer.echo,
+    )
+
+
+@app.command("neo4j-check")
+def neo4j_check() -> None:
+    """Verify the Neo4j connection and create constraints and indexes (idempotent)."""
+    settings = get_settings()
+    try:
+        driver = connect_driver(settings)
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    with driver:
+        driver.verify_connectivity()
+        loader = _loader(driver)
+        info = loader.server_info()
+        typer.echo(
+            f"Connected: {info.get('name')} {info.get('version')} ({info.get('edition')}), "
+            f"database '{settings.neo4j_database}'."
+        )
+        count = loader.ensure_schema()
+        typer.echo(f"Schema ready: {count} constraints/indexes, all online.")
+
+
+@app.command("load")
+def load(
+    embed: Annotated[bool, typer.Option(help="Compute and store embeddings.")] = True,
+    only: Annotated[
+        list[str] | None, typer.Option("--only", help="Load just this project; repeatable.")
+    ] = None,
+) -> None:
+    """Parse the snapshots, embed the chunks and write the graph to Neo4j."""
+    settings = get_settings()
+    directory = Path(settings.data_dir) / "snapshots"
+    paths = list(snapshot_files(directory))
+    if not paths:
+        raise typer.BadParameter(f"No snapshots in {directory}. Run `graphrag ingest` first.")
+    try:
+        driver = connect_driver(settings)
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+
+    embedder = FastEmbedder(settings.embedding_model, settings.embedding_dim) if embed else None
+    with driver:
+        loader = _loader(driver)
+        loader.ensure_schema()
+        for path in paths:
+            header, files = read_snapshot(path)
+            if only and header["project"] not in only:
+                continue
+            parsed = parse_project(header, files)
+            rows = build_rows(parsed)
+            typer.echo(f"{parsed.project}: {rows.counts()}")
+            vectors = None
+            if embedder:
+                chunks = list(rows.nodes.get("Chunk", {}).values())
+                texts = [embedding_text(c["path"], c["name"], c["text"]) for c in chunks]
+                typer.echo(f"  embedding {len(texts)} chunks ...")
+                embedded = embed_in_batches(
+                    embedder, texts, progress=lambda d, t: typer.echo(f"    {d}/{t}", err=True)
+                )
+                vectors = {c["key"]: v for c, v in zip(chunks, embedded, strict=True)}
+            loader.load_project(parsed.project, rows, vectors)
+        loader.link_external_refs()
+    typer.echo("Done. Run `graphrag graph-stats` to inspect the result.")
+
+
+@app.command("graph-stats")
+def graph_stats() -> None:
+    """Print node, relationship and index counts from Neo4j (contains no secrets)."""
+    settings = get_settings()
+    try:
+        driver = connect_driver(settings)
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    with driver:
+        stats = _loader(driver).stats()
+    typer.echo("Repos:")
+    for r in stats["repos"]:
+        typer.echo(f"  {r['project']} @ {r['commit']}: {r['files']} files")
+    typer.echo("Nodes:")
+    for row in stats["labels"]:
+        typer.echo(f"  {row['label']}: {row['count']}")
+    typer.echo("Relationships:")
+    for row in stats["relationships"]:
+        typer.echo(f"  {row['type']}: {row['count']}")
+    typer.echo("Indexes:")
+    for row in stats["indexes"]:
+        typer.echo(f"  {row['name']} ({row['type']}): {row['state']}")
+    typer.echo(f"Chunks without embedding: {stats['chunks_without_embedding']}")
 
 
 if __name__ == "__main__":

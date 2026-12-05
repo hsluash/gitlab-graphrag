@@ -9,7 +9,9 @@ description = "Knowledge graph and GraphRAG assistant over GitLab repositories, 
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
+    "fastembed>=0.3",
     "mcp>=1.2",
+    "neo4j>=5.20",
     "pydantic>=2.6",
     "pydantic-settings>=2.2",
     "pyyaml>=6",
