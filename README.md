@@ -4,7 +4,7 @@ A knowledge graph and GraphRAG assistant over GitLab repositories. It ingests co
 configuration through an MCP server, stores them in Neo4j, and answers natural-language
 questions with citations that link to the exact file and lines.
 
-Status: **M3 - cited answers and API.** See `docs/design.md` for the architecture and the
+Status: **M4 - evaluation.** See `docs/design.md` for the architecture and the
 reasons behind each choice.
 
 ## Setup
@@ -117,6 +117,20 @@ curl -s localhost:8000/ask -H 'content-type: application/json' \
 Answers cite their evidence as `[n]`; each number maps to a GitLab permalink at the pinned
 commit (file and line range). Citations to evidence that does not exist are removed, and an
 answer with no valid citation is flagged as not grounded.
+
+## Evaluate
+
+```bash
+graphrag eval --check-labels        # every expected file in eval/questions.yaml exists in the graph
+graphrag eval                       # all variants, writes eval/results.md
+graphrag eval -v hybrid -v full --no-answers
+```
+
+`eval/questions.yaml` holds labelled questions (code, CI, lookup and structural), each with the
+files a correct answer must come from. The report is an ablation: BM25, vector, hybrid, plus
+rerank, plus the Cypher filter, and the full pipeline, with Hit@1/3/k, MRR, hit rate by question
+type, latency, and, for the full pipeline, how often the answer cites an expected file and is
+grounded. The free Gemini tier is rate limited, so questions are spaced by `--delay`.
 
 ## Development
 
