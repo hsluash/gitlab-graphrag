@@ -1,6 +1,7 @@
 import json
 
 from gitlab_graphrag.query.catalog import Catalog
+from gitlab_graphrag.query.intent import Intent
 from gitlab_graphrag.query.pipeline import RetrievalPipeline
 
 from fakes import FakeEmbedder, FakeLLM, FakeReader
@@ -206,3 +207,17 @@ def test_hard_names_alone_run_a_single_scoped_search():
     pipeline(json.dumps({"search_query": "x", "projects": ["g/p"]}), reader).run("q")
     scopes = {tuple(p["allowed"]) for q, p in reader.calls if "fulltext.queryNodes" in q}
     assert scopes == {("c1", "c2")}
+
+
+def test_inferred_attributes_are_trusted_only_for_structural_questions():
+    from gitlab_graphrag.query.pipeline import (
+        SOFT_WEIGHT_LOOKUP,
+        SOFT_WEIGHT_STRUCTURAL,
+        soft_weight,
+    )
+
+    assert (
+        soft_weight(Intent(search_query="x", question_type="structural")) == SOFT_WEIGHT_STRUCTURAL
+    )
+    assert soft_weight(Intent(search_query="x", question_type="lookup")) == SOFT_WEIGHT_LOOKUP
+    assert SOFT_WEIGHT_LOOKUP < SOFT_WEIGHT_STRUCTURAL
