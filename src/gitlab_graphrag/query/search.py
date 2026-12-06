@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from gitlab_graphrag.graph.embed import Embedder
 from gitlab_graphrag.graph.reader import GraphReader
@@ -54,6 +54,16 @@ def rrf_fuse(
         cand = found.setdefault(key, Candidate(key))
         cand.vector_rank, cand.vector_score = rank, score
         cand.rrf += 1.0 / (k + rank)
+    return sorted(found.values(), key=lambda c: (-c.rrf, c.key))
+
+
+def fuse_rankings(rankings: Sequence[Sequence[Candidate]], k: int = RRF_K) -> list[Candidate]:
+    """RRF over whole candidate lists, e.g. a narrow-scope ranking and a broad-scope one."""
+    found: dict[str, Candidate] = {}
+    for ranking in rankings:
+        for rank, cand in enumerate(ranking, start=1):
+            merged = found.setdefault(cand.key, replace(cand, rrf=0.0))
+            merged.rrf += 1.0 / (k + rank)
     return sorted(found.values(), key=lambda c: (-c.rrf, c.key))
 
 
@@ -114,6 +124,19 @@ class HybridSearch:
 
     def search(self, query: str, allowed: list[str] | None, pool: int) -> list[Candidate]:
         return rrf_fuse(self.bm25(query, allowed, pool), self.vector(query, allowed, pool))[:pool]
+
+    def search_scoped(
+        self, query: str, hard: list[str] | None, soft: list[str] | None, pool: int
+    ) -> list[Candidate]:
+        """Search the hard scope, and when there is a soft scope too, fuse in a search over it.
+
+        A chunk that fits the soft scope and ranks well there is boosted; one that does not fit
+        it can still appear, so a wrongly inferred attribute cannot hide the answer.
+        """
+        broad = self.search(query, hard, pool)
+        if soft is None:
+            return broad
+        return fuse_rankings([self.search(query, soft, pool), broad])[:pool]
 
 
 def fetch_chunks(reader: GraphReader, keys: Sequence[str]) -> dict[str, dict]:
