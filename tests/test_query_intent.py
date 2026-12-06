@@ -95,3 +95,14 @@ def test_filter_uses_parameters_only():
     assert compiled.params["ci_only"] is False
     assert compiled.cypher.startswith("MATCH (c:Chunk) WHERE ")
     assert "SET " not in compiled.cypher and "CREATE" not in compiled.cypher
+
+
+def test_hard_only_filter_leaves_out_the_guessable_attributes():
+    from gitlab_graphrag.query.filters import has_soft_scope
+
+    intent = Intent(search_query="x", languages=["yaml"], chunk_kinds=["ci_job"], ci_only=True)
+    assert has_soft_scope(intent) and compile_filter(intent, hard_only=True) is None
+    named = intent.model_copy(update={"projects": ["g/p"]})
+    hard = compile_filter(named, hard_only=True)
+    assert hard and hard.params == {"projects": ["g/p"]}
+    assert "language" not in hard.cypher and "is_ci" not in hard.cypher

@@ -95,13 +95,16 @@ Fields (omit or leave empty anything the question does not state; never guess):
 - question_type: "structural" if the question asks to list, count or relate items by graph \
 structure (which jobs extend X, how many files import Y, what stages exist); otherwise "lookup".
 - projects: project paths from KNOWN PROJECTS the question is restricted to.
-- languages: from KNOWN LANGUAGES.
+- languages: from KNOWN LANGUAGES, only if the question names a language or file type.
 - path_contains: file path fragments the question names (e.g. "tests", "Dockerfile").
-- chunk_kinds: from KNOWN CHUNK KINDS ("ci_job" for CI jobs, "function"/"class"/"method" for code).
+- chunk_kinds: from KNOWN CHUNK KINDS, only if the question asks for that kind of thing \
+("ci_job" for CI jobs, "function"/"class"/"method" for code).
 - symbol_names: exact function/class/method names the question names.
 - job_names: exact CI job names the question names.
 - stages: CI stages named in the question, from KNOWN STAGES.
-- ci_only: true if only about CI/CD pipeline configuration, false if only about code.
+- ci_only: true only if the question itself says it is about CI/CD (pipeline, job, stage, \
+.gitlab-ci); false only if it says it is about source code; otherwise omit. A topic such as \
+"pages", "registries" or "variables" does not imply either.
 - expand: relationships to follow from each hit, chosen from {expandable}. Use EXTENDS/NEEDS \
 for job dependencies, IMPORTS for code dependencies, INCLUDES/TRIGGERS for pipeline structure. \
 Leave empty to use the default.

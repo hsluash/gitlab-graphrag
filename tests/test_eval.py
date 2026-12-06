@@ -72,13 +72,14 @@ def runner(llm=None, reranker=None):
     return EvalRunner(retrieval, None, k=8)
 
 
-def test_variants_order_results_differently_and_rerank_changes_the_order():
+def test_variants_order_results_differently_and_rerank_is_fused_with_the_order():
     run = runner(reranker=ReverseReranker())
     first = lambda v: [c["key"] for c in run.chunks_for(v, "q")[0]]  # noqa: E731
     assert first("bm25") == ["c1", "c2"]
     assert first("vector") == ["c2", "c1"]
     assert first("hybrid") == ["c1", "c2"]  # RRF tie, broken by key
-    assert first("rerank") == ["c2", "c1"]  # ReverseReranker puts the last one first
+    # two results swapped by the reranker tie once fused with the incoming order
+    assert first("rerank") == ["c1", "c2"]
 
 
 def test_filter_variant_uses_the_intent_and_counts_its_latency():
