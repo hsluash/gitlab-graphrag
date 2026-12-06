@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from typing import Protocol
 
 from fastapi import FastAPI, HTTPException
+from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
 
 from gitlab_graphrag.query.answer import Answer
+
+log = logging.getLogger(__name__)
 
 
 class Asker(Protocol):
@@ -41,6 +45,10 @@ class AskResponse(BaseModel):
 def create_app(get_pipeline: Callable[[], Asker]) -> FastAPI:
     app = FastAPI(title="GitLab GraphRAG", version="0.1.0")
 
+    @app.get("/", include_in_schema=False)
+    def root() -> RedirectResponse:
+        return RedirectResponse("/docs")
+
     @app.get("/health")
     def health() -> dict:
         return {"status": "ok"}
@@ -49,8 +57,12 @@ def create_app(get_pipeline: Callable[[], Asker]) -> FastAPI:
     def ask(request: AskRequest) -> AskResponse:
         try:
             answer = get_pipeline().ask(request.question, k=request.k)
-        except Exception as exc:  # surface a clean error, never a stack trace
-            raise HTTPException(status_code=502, detail=f"{type(exc).__name__}: {exc}") from exc
+        except Exception as exc:  # a clean error for the caller; the detail stays in the log
+            log.exception("ask failed")
+            raise HTTPException(
+                status_code=502,
+                detail=f"Could not answer the question ({type(exc).__name__}); see the server log.",
+            ) from exc
         response = AskResponse(
             answer=answer.text,
             citations=[CitationOut(n=c.n, title=c.title, url=c.url) for c in answer.citations],
