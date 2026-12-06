@@ -129,6 +129,10 @@ async def _load_one(
     options: IngestOptions,
     stats: IngestStats,
 ) -> SourceFile | None:
+    if reason := cache.rejection(entry.blob_id):
+        stats.skipped[reason] += 1
+        return None
+
     content: FileContent | None = cache.get(entry.blob_id)
     if content is not None:
         stats.cache_hits += 1
@@ -142,14 +146,18 @@ async def _load_one(
             stats.skipped["unreadable-or-binary"] += 1
             return None
         stats.downloaded += 1
+
+    # Scan before anything is kept: a credential must not be written to the cache either.
+    if contains_secret(content.content):
+        log.warning("skipping %s: looks like it contains a credential", entry.path)
+        cache.reject(entry.blob_id, "contains-secret")  # also purges an older cached copy
+        stats.skipped["contains-secret"] += 1
+        return None
+    if cache.get(entry.blob_id) is None:
         cache.put(content)
 
     if content.size > options.max_file_bytes:
         stats.skipped["too-large"] += 1
-        return None
-    if contains_secret(content.content):
-        log.warning("skipping %s: looks like it contains a credential", entry.path)
-        stats.skipped["contains-secret"] += 1
         return None
 
     return SourceFile(

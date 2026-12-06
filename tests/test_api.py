@@ -36,7 +36,7 @@ def test_health():
 def test_ask_returns_answer_with_links():
     stub = StubPipeline()
     body = client(stub).post("/ask", json={"question": "how is it built?", "k": 3}).json()
-    assert body["answer"] == "It builds [1]." and body["grounded"] is True
+    assert body["answer"] == "It builds [1]." and body["citations_valid"] is True
     assert body["citations"] == [{"n": 1, "title": "t", "url": "https://gitlab.com/x"}]
     assert body["intent"] is None and stub.asked == [("how is it built?", 3)]
 

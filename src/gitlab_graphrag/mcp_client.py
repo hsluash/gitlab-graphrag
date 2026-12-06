@@ -58,17 +58,31 @@ def result_text(result: Any) -> str:
     return text
 
 
-# Our own secrets must not be handed to a third-party MCP server process.
-_WITHHELD = {"NEO4J_PASSWORD", "GEMINI_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"}
+# The MCP server is a third-party process, so it gets an allowlist, not the whole environment:
+# what npx and node need to run (PATH, home and temp directories, proxy and certificate
+# settings, npm configuration, Windows system variables, locale), and nothing else. Any other
+# variable it genuinely needs can be named in MCP_PASSTHROUGH_ENV.
+_PASSED = {
+    "PATH", "HOME", "USER", "LOGNAME", "SHELL", "TERM", "LANG", "TZ", "TMPDIR", "TMP", "TEMP",
+    "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "APPDATA", "LOCALAPPDATA", "PROGRAMDATA",
+    "PROGRAMFILES", "PROGRAMFILES(X86)", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC",
+    "PATHEXT", "OS", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE",
+    "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY",
+    "SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "NODE_EXTRA_CA_CERTS",
+}  # fmt: skip
+_PASSED_PREFIXES = ("LC_", "NODE_", "NPM_CONFIG_", "NVM_", "XDG_", "VOLTA_", "FNM_", "ASDF_")
 
 
 def server_env(settings: Settings) -> dict[str, str]:
-    """Environment for the MCP subprocess. Read-only mode is forced on.
-
-    The parent environment is inherited because npx needs PATH, proxy and npm settings
-    (and Windows needs several system variables), minus secrets the server has no use for.
-    """
-    env = {k: v for k, v in os.environ.items() if k.upper() not in _WITHHELD}
+    """Environment for the MCP subprocess. Read-only mode is forced on."""
+    extra = {
+        name.strip().upper() for name in settings.mcp_passthrough_env.split(",") if name.strip()
+    }
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if k.upper() in _PASSED or k.upper() in extra or k.upper().startswith(_PASSED_PREFIXES)
+    }
     env.update(
         {
             "GITLAB_PERSONAL_ACCESS_TOKEN": settings.require_gitlab_token(),
