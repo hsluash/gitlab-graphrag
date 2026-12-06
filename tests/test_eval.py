@@ -145,3 +145,13 @@ def test_validity_coverage_and_full_citation_are_reported_separately():
     assert s.citations_valid == pytest.approx(2 / 3)
     assert s.fully_cited == pytest.approx(1 / 3)
     assert s.mean_coverage == pytest.approx(0.5)
+
+
+def test_every_shipped_question_set_is_valid_and_ids_are_unique_across_sets():
+    root = Path(__file__).parent.parent / "eval"
+    sets = {
+        f: load_questions(root / f) for f in ("questions.yaml", "heldout.yaml", "heldout_v2.yaml")
+    }
+    assert len(sets["heldout.yaml"]) == 14 and len(sets["heldout_v2.yaml"]) == 15
+    ids = [q.id for qs in sets.values() for q in qs]
+    assert len(ids) == len(set(ids))

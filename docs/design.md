@@ -55,9 +55,11 @@ free LLM tier.
 
 It is not free: it adds CPU latency, and on a small corpus the gain can be modest. So it is
 a switch in config (`RERANK_ENABLED`), and the evaluation compares hybrid with hybrid +
-rerank on the same questions. In the final run it raised Hit@1 from 75% to 81% and MRR from
-0.79 to 0.83 with no change in Hit@8, for about 2.3 s of extra latency, so it stays on by
-default.
+rerank on the same questions. On the development set it raised Hit@1 from 75% to 81% and MRR from
+0.79 to 0.83 with no change in Hit@8, but on the held-out set it lowered both (Hit@1 57% to
+50%, MRR 0.62 to 0.56). Across the two sets it is roughly neutral for about 2.5 s of extra
+latency per question; it is left on by default only because the development result came first,
+and `RERANK_ENABLED=false` is a reasonable setting.
 
 ## Ingestion
 
@@ -152,8 +154,13 @@ What the real MCP server and real projects taught us:
    are soft: the parser tends to infer them from the topic ("pages" -> CI), and the first
    evaluation showed that using them as hard conditions dropped Hit@8 from 94% to 75%. The
    pipeline therefore searches the hard scope and, separately, the soft scope, and fuses the
-   two rankings with RRF, so a matching chunk is boosted and a wrong guess cannot hide the
-   answer.
+   two rankings with weighted RRF, so a matching chunk is boosted and a wrong guess cannot hide
+   the answer. A held-out run then showed that at full weight a wrong guess could still push the
+   right file out of the top 8 ("Python runtime version" became a language filter and buried
+   `runtime.txt`), because chunks in both rankings outscore one that is only rank 1 in the broad
+   list. The weight is now 1.0 for structural questions, where the kind and CI guesses are
+   usually right, and 0.05 for lookups, where it only reorders neighbouring ranks; the intent
+   prompt also says a topic word is not a language filter.
 3. **Hybrid search.** BM25 over the fulltext index and vector similarity, fused with
    Reciprocal Rank Fusion (k=60), which needs no score calibration. With a candidate set the
    vector side is an exact cosine scan over those candidates; without one it uses the ANN
@@ -227,20 +234,28 @@ to `eval/results.md` with a per-question rank table so a regression can be trace
 
 The 16 questions in `eval/questions.yaml` were written while the system was being built, and
 the soft-filter change was a response to results on them, so they are a development set.
-`eval/heldout.yaml` holds 14 further questions across the same four repositories. They were
-written from the list of file paths in the graph alone, before the system was run on them, and
-no pipeline, prompt or label change is allowed after seeing their results:
+
+**Held-out v1** (`eval/heldout.yaml`, 14 questions) was written from the list of file paths in
+the graph alone, before the system was run on it. Its first run: Hit@8 for the full pipeline
+94% to 86%, MRR 0.80 to 0.58; code questions held up, lookups in small or non-code files
+(`renovate.json`, `runtime.txt`) did not. The cause of the `runtime.txt` miss was confirmed with
+`--explain`, and the pipeline was then changed (weighted soft scope, stricter language rule in
+the intent prompt). That makes v1 a development set from then on; its original numbers stay in
+the README for the record.
+
+**Held-out v2** (`eval/heldout_v2.yaml`, 15 questions) is the clean test after that change:
+different target files, written from the same file list, run once, no change afterwards.
 
 ```bash
-graphrag eval --check-labels --questions eval/heldout.yaml
-graphrag eval --questions eval/heldout.yaml --out eval/results-heldout.md
+graphrag eval --check-labels --questions eval/heldout_v2.yaml
+graphrag eval --questions eval/heldout_v2.yaml --out eval/results-heldout-v2.md
 ```
 
-Limits: labels come from file names, so a hit means the right file was retrieved, not that
-its text was graded; there are no structural (graph-shape) questions, because their answers
-cannot be labelled from paths; and two expected files (`app.py` and `container/sequences/build.py`)
-also appear in the development set. The author of the questions also built the system, so this
-is a check against tuning to specific questions, not an independent benchmark.
+Limits: labels come from file names, so a hit means the right file was retrieved, not that its
+text was graded; there are no structural questions, because their answers cannot be labelled
+from paths; the author also built the system and had seen v1's failures, so v2 over-represents
+small non-code files by design; and with 15 questions one question is about 7 points. It is a
+check against tuning to specific questions, not an independent benchmark.
 
 ## Production gaps
 

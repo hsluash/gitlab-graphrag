@@ -57,13 +57,17 @@ def rrf_fuse(
     return sorted(found.values(), key=lambda c: (-c.rrf, c.key))
 
 
-def fuse_rankings(rankings: Sequence[Sequence[Candidate]], k: int = RRF_K) -> list[Candidate]:
-    """RRF over whole candidate lists, e.g. a narrow-scope ranking and a broad-scope one."""
+def fuse_rankings(
+    rankings: Sequence[Sequence[Candidate]],
+    k: int = RRF_K,
+    weights: Sequence[float] | None = None,
+) -> list[Candidate]:
+    """Weighted RRF over whole candidate lists, e.g. a narrow-scope and a broad-scope ranking."""
     found: dict[str, Candidate] = {}
-    for ranking in rankings:
+    for ranking, weight in zip(rankings, weights or [1.0] * len(rankings), strict=True):
         for rank, cand in enumerate(ranking, start=1):
             merged = found.setdefault(cand.key, replace(cand, rrf=0.0))
-            merged.rrf += 1.0 / (k + rank)
+            merged.rrf += weight / (k + rank)
     return sorted(found.values(), key=lambda c: (-c.rrf, c.key))
 
 
@@ -126,17 +130,26 @@ class HybridSearch:
         return rrf_fuse(self.bm25(query, allowed, pool), self.vector(query, allowed, pool))[:pool]
 
     def search_scoped(
-        self, query: str, hard: list[str] | None, soft: list[str] | None, pool: int
+        self,
+        query: str,
+        hard: list[str] | None,
+        soft: list[str] | None,
+        pool: int,
+        soft_weight: float = 1.0,
     ) -> list[Candidate]:
         """Search the hard scope, and when there is a soft scope too, fuse in a search over it.
 
         A chunk that fits the soft scope and ranks well there is boosted; one that does not fit
-        it can still appear, so a wrongly inferred attribute cannot hide the answer.
+        it can still appear. The weight says how far to trust the soft scope: at 1.0 a matching
+        chunk can overtake the best broad hits, which suits questions about the graph's shape;
+        a small weight only nudges neighbouring ranks, so a wrongly inferred attribute cannot
+        push the right file out of the top results.
         """
         broad = self.search(query, hard, pool)
         if soft is None:
             return broad
-        return fuse_rankings([self.search(query, soft, pool), broad])[:pool]
+        narrow = self.search(query, soft, pool)
+        return fuse_rankings([narrow, broad], weights=[soft_weight, 1.0])[:pool]
 
 
 def fetch_chunks(reader: GraphReader, keys: Sequence[str]) -> dict[str, dict]:

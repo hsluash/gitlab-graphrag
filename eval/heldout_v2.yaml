@@ -1,0 +1,104 @@
+# Held-out set v2 (15 questions): the clean held-out set after the retrieval change that
+# followed the first held-out run. Protocol: run once, report whatever comes out, change nothing
+# afterwards.
+#
+#     graphrag eval --check-labels --questions eval/heldout_v2.yaml
+#     graphrag eval --questions eval/heldout_v2.yaml --out eval/results-heldout-v2.md
+#
+# Written from the list of file paths in the graph alone, with different target files from the
+# development set and from v1. Limits: the author also built the system and had seen v1's
+# failures, so this set deliberately over-represents small, non-code files (policies, templates,
+# configs), the weak spot found in v1; compare it with v1 overall, not category by category.
+# Labels come from file names, so a hit means the right file was retrieved, not that the answer
+# text was graded. There are no structural (graph-shape) questions.
+questions:
+  - id: codecommit-job
+    type: code
+    question: How does the library interact with AWS CodeCommit?
+    expect:
+      - {project: gitlab-ci-python-library, path: gcip/addons/aws/jobs/codecommit.py}
+
+  - id: package-manager
+    type: code
+    question: Which helper builds the shell commands for installing system packages in a job?
+    expect:
+      - {project: gitlab-ci-python-library, path: gcip/addons/linux/scripts/package_manager.py}
+
+  - id: complex-example
+    type: lookup
+    question: Where is an example of a complex pipeline built with the library?
+    expect:
+      - {project: gitlab-ci-python-library, path: docs/user/readme-pipeline-complex.py}
+
+  - id: bug-report
+    type: lookup
+    question: What information is requested when someone reports a bug in the library?
+    expect:
+      - {project: gitlab-ci-python-library, path: .github/ISSUE_TEMPLATE/Bug.md}
+
+  - id: security-policy
+    type: lookup
+    question: How do I report a security vulnerability in the Python template?
+    expect:
+      - {project: to-be-continuous/python, path: SECURITY.md}
+
+  - id: developer-certificate
+    type: lookup
+    question: Where is the developer certificate of origin for contributors to the Python template?
+    expect:
+      - {project: to-be-continuous/python, path: DCO.txt}
+      - {project: to-be-continuous/python, path: CONTRIBUTING.md}
+
+  - id: semantic-release
+    type: lookup
+    question: How are releases configured with semantic-release for the Python template?
+    expect:
+      - {project: to-be-continuous/python, path: .releaserc.yml}
+
+  - id: pre-commit-hooks
+    type: lookup
+    question: Which pre-commit hooks does the Python template repository use?
+    expect:
+      - {project: to-be-continuous/python, path: .pre-commit-config.yaml}
+
+  - id: heroku-process
+    type: lookup
+    question: What command starts the web process of the getting-started app on Heroku?
+    expect:
+      - {project: python-getting-started, path: Procfile}
+
+  - id: hello-model
+    type: code
+    question: Which database model does the hello app define?
+    expect:
+      - {project: python-getting-started, path: hello/models.py}
+
+  - id: django-urls
+    type: code
+    question: Which URL routes does the Django project configure?
+    expect:
+      - {project: python-getting-started, path: gettingstarted/urls.py}
+
+  - id: getting-started-ci
+    type: ci
+    question: Which CI jobs and stages does the getting-started project define?
+    expect:
+      - {project: python-getting-started, path: .gitlab-ci.yml}
+
+  - id: tox-config
+    type: lookup
+    question: How are the tests run across environments with tox in the test project?
+    expect:
+      - {project: python-gitlab-ci-yml-test-project, path: tox.ini}
+
+  - id: make-targets
+    type: lookup
+    question: Which make targets does the test project define?
+    expect:
+      - {project: python-gitlab-ci-yml-test-project, path: Makefile}
+
+  - id: package-metadata
+    type: lookup
+    question: Which dependencies does the test project's setup script declare?
+    expect:
+      - {project: python-gitlab-ci-yml-test-project, path: setup.py}
