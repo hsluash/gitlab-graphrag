@@ -11,12 +11,12 @@
 
 | Variant | Hit@1 | Hit@3 | Hit@8 | MRR | Median ms |
 |---|---|---|---|---|---|
-| BM25 only | 56% | 88% | 88% | 0.68 | 443 |
-| Vector only | 62% | 81% | 88% | 0.72 | 388 |
-| Hybrid (BM25 + vector, RRF) | 75% | 81% | 94% | 0.79 | 542 |
-| Hybrid + cross-encoder rerank | 81% | 81% | 94% | 0.83 | 2810 |
-| Hybrid + rerank + Cypher filter | 69% | 94% | 94% | 0.80 | 5394 |
-| Full pipeline | 69% | 94% | 94% | 0.80 | 7687 |
+| BM25 only | 56% | 88% | 88% | 0.68 | 567 |
+| Vector only | 62% | 81% | 88% | 0.72 | 432 |
+| Hybrid (BM25 + vector, RRF) | 75% | 81% | 94% | 0.79 | 591 |
+| Hybrid + cross-encoder rerank | 81% | 81% | 94% | 0.83 | 2907 |
+| Hybrid + rerank + Cypher filter | 69% | 88% | 94% | 0.80 | 7259 |
+| Full pipeline | 69% | 88% | 94% | 0.80 | 10183 |
 
 ## Hit@8 by question type
 
@@ -35,7 +35,9 @@
 |---|---|
 | Evidence contains an expected file | 94% |
 | An answer citation points at an expected file | 88% |
-| Answer is grounded (valid citations) | 94% |
+| Citations valid (every [n] points at evidence) | 94% |
+| Every claim-sized sentence cited | 93% |
+| Mean citation coverage | 96% |
 | Answer refused (not found) | 6% |
 
 ## Rank of the first expected file per question (x = not in top-k)
@@ -57,4 +59,4 @@
 | jobs-extending-template | structural | 2 | 3 | 8 | 5 | 1 | 1 |
 | jobs-extending-python-test | structural | 1 | x | x | 8 | 1 | 1 |
 | files-importing-requests | structural | 1 | 1 | 1 | 1 | 1 | 1 |
-| getting-started-configure | lookup | 3 | x | 3 | 1 | 3 | 3 |
+| getting-started-configure | lookup | 3 | x | 3 | 1 | 4 | 4 |
