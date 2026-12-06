@@ -71,3 +71,21 @@ def test_bm25_widening_stops_at_the_cap_and_never_for_unscoped_queries():
     reader.calls.clear()
     HybridSearch(reader, FakeEmbedder()).bm25("pytest", None, 3)
     assert len(reader.calls) == 1
+
+
+def test_blend_order_lets_the_cross_encoder_move_a_result_but_not_take_over():
+    from gitlab_graphrag.query.rerank import blend_order
+
+    # incoming order a,b,c,d; the cross-encoder loves c, then a, b, d
+    assert blend_order([3.0, 2.0, 9.0, 1.0]) == [0, 2, 1, 3]
+    assert blend_order([4.0, 3.0, 2.0, 1.0]) == [0, 1, 2, 3]  # agreement keeps the order
+
+
+def test_fuse_rankings_rewards_a_chunk_that_ranks_well_in_both_scopes():
+    from gitlab_graphrag.query.search import Candidate, fuse_rankings
+
+    narrow = [Candidate("b"), Candidate("a")]
+    broad = [Candidate("a"), Candidate("b"), Candidate("c")]
+    fused = fuse_rankings([narrow, broad])
+    assert [c.key for c in fused] == ["a", "b", "c"]  # a and b tie (both rank 1 and 2); c trails
+    assert fused[0].rrf > fused[2].rrf

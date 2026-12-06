@@ -19,10 +19,9 @@ from gitlab_graphrag.eval.metrics import QuestionResult, first_match_rank
 from gitlab_graphrag.eval.questions import Question
 from gitlab_graphrag.graph.reader import GraphReader
 from gitlab_graphrag.query.answer import NOT_FOUND_TEXT, AnswerPipeline
-from gitlab_graphrag.query.filters import compile_filter
 from gitlab_graphrag.query.intent import Intent, fallback_intent, parse_intent
 from gitlab_graphrag.query.pipeline import RetrievalPipeline
-from gitlab_graphrag.query.rerank import rerank_text
+from gitlab_graphrag.query.rerank import blend_order, rerank_text
 from gitlab_graphrag.query.search import fetch_chunks
 
 VARIANTS = ("bm25", "vector", "hybrid", "rerank", "filter", "full")
@@ -58,8 +57,7 @@ class EvalRunner:
 
     def _rerank(self, query: str, chunks: list[dict]) -> list[dict]:
         scores = self.retrieval.reranker.rerank(query, [rerank_text(c) for c in chunks])
-        order = sorted(range(len(chunks)), key=lambda i: (-scores[i], chunks[i]["key"]))
-        return [chunks[i] for i in order]
+        return [chunks[i] for i in blend_order(scores)]
 
     def _pool(self) -> int:
         return max(self.k * 4, 30)
@@ -78,12 +76,7 @@ class EvalRunner:
             return (self._rerank(question, chunks) if variant == "rerank" else chunks), 0
         if variant == "filter":
             intent, intent_ms = self._intent(question)
-            compiled = compile_filter(intent)
-            allowed = None
-            if compiled:
-                rows = self.retrieval.reader.run(compiled.cypher, **compiled.params)
-                allowed = [r["key"] for r in rows] or None
-            candidates = search.search(intent.search_query, allowed, pool)
+            candidates, _, _ = self.retrieval.find_candidates(intent, pool, [])
             chunks = self._ordered_chunks([c.key for c in candidates])
             return self._rerank(intent.search_query, chunks), intent_ms
         raise ValueError(f"unknown variant {variant!r}")

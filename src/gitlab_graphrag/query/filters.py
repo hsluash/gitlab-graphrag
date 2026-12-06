@@ -20,23 +20,34 @@ class CompiledFilter:
     params: dict = field(default_factory=dict)
 
 
-def compile_filter(intent: Intent) -> CompiledFilter | None:
-    """None when the intent has no structural scope (search everything)."""
-    if not intent.has_scope:
-        return None
+def has_soft_scope(intent: Intent) -> bool:
+    """Whether the intent carries attributes the parser may have guessed (see compile_filter)."""
+    return bool(
+        intent.languages or intent.path_contains or intent.chunk_kinds or intent.ci_only is not None
+    )
+
+
+def compile_filter(intent: Intent, *, hard_only: bool = False) -> CompiledFilter | None:
+    """None when there is nothing to scope by (search everything).
+
+    Names the user spelled out (projects, symbols, jobs, stages) are hard conditions. Languages,
+    chunk kinds, path fragments and ci_only are often inferred from the topic ("pages" -> CI),
+    and a wrong guess would exclude the answer, so they are "soft": with hard_only=True they are
+    left out and the pipeline uses them to boost rather than to exclude.
+    """
     clauses: list[str] = []
     params: dict = {}
 
     if intent.projects:
         clauses.append("c.project IN $projects")
         params["projects"] = intent.projects
-    if intent.languages:
+    if intent.languages and not hard_only:
         clauses.append("c.language IN $languages")
         params["languages"] = intent.languages
-    if intent.chunk_kinds:
+    if intent.chunk_kinds and not hard_only:
         clauses.append("c.kind IN $kinds")
         params["kinds"] = intent.chunk_kinds
-    if intent.path_contains:
+    if intent.path_contains and not hard_only:
         clauses.append("any(p IN $path_contains WHERE toLower(c.path) CONTAINS toLower(p))")
         params["path_contains"] = intent.path_contains
     if intent.symbol_names:
@@ -53,12 +64,14 @@ def compile_filter(intent: Intent) -> CompiledFilter | None:
             "WHERE j.stage IN $stages }"
         )
         params["stages"] = intent.stages
-    if intent.ci_only is not None:
+    if intent.ci_only is not None and not hard_only:
         clauses.append(
             "EXISTS { MATCH (f:File {key: c.project + '|' + c.path}) WHERE f.is_ci = $ci_only }"
         )
         params["ci_only"] = intent.ci_only
 
+    if not clauses:
+        return None
     cypher = (
         "MATCH (c:Chunk) WHERE "
         + " AND ".join(clauses)

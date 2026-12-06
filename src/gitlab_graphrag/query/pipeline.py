@@ -9,10 +9,10 @@ from gitlab_graphrag.graph.embed import Embedder
 from gitlab_graphrag.graph.reader import GraphReader
 from gitlab_graphrag.llm import LLM
 from gitlab_graphrag.query.catalog import Catalog, load_catalog
-from gitlab_graphrag.query.filters import CompiledFilter, compile_filter
+from gitlab_graphrag.query.filters import CompiledFilter, compile_filter, has_soft_scope
 from gitlab_graphrag.query.intent import Intent, fallback_intent, parse_intent
 from gitlab_graphrag.query.postfilter import apply_to_neighbors, hit_passes
-from gitlab_graphrag.query.rerank import NoopReranker, Reranker, rerank_text
+from gitlab_graphrag.query.rerank import NoopReranker, Reranker, blend_order, rerank_text
 from gitlab_graphrag.query.search import Candidate, HybridSearch, fetch_chunks
 from gitlab_graphrag.query.traverse import Subgraph, expand
 
@@ -83,6 +83,33 @@ class RetrievalPipeline:
             self._catalog = load_catalog(self.reader)
         return self._catalog
 
+    def find_candidates(
+        self, intent: Intent, pool: int, notes: list[str]
+    ) -> tuple[list[Candidate], CompiledFilter | None, int | None]:
+        """Cypher filter + hybrid search. Returns candidates, the full filter and its size."""
+        hard = compile_filter(intent, hard_only=True)
+        compiled = compile_filter(intent)
+        allowed_hard = self._allowed(hard, "the structural filter", notes)
+        allowed_soft = None
+        if compiled is not None and has_soft_scope(intent):
+            allowed_soft = self._allowed(compiled, "the language/kind/path/CI scope", notes)
+        candidates = self.search.search_scoped(
+            intent.search_query, allowed_hard, allowed_soft, pool
+        )
+        scope = allowed_soft if allowed_soft is not None else allowed_hard
+        return candidates, compiled, (len(scope) if scope is not None else None)
+
+    def _allowed(
+        self, compiled: CompiledFilter | None, what: str, notes: list[str]
+    ) -> list[str] | None:
+        if compiled is None:
+            return None
+        keys = [r["key"] for r in self.reader.run(compiled.cypher, **compiled.params)]
+        if not keys:
+            notes.append(f"{what} matched nothing; searched without it")
+            return None
+        return keys
+
     def run(self, question: str, k: int = 8) -> Retrieval:
         timings: dict[str, int] = {}
         notes: list[str] = []
@@ -99,18 +126,8 @@ class RetrievalPipeline:
         timed("intent", t)
 
         t = time.perf_counter()
-        compiled = compile_filter(intent)
-        allowed: list[str] | None = None
-        if compiled:
-            allowed = [r["key"] for r in self.reader.run(compiled.cypher, **compiled.params)]
-            if not allowed:
-                notes.append("the structural filter matched nothing; searched without it")
-                allowed = None
-        timed("filter", t)
-
-        t = time.perf_counter()
         pool = max(k * 4, 30)
-        candidates = self.search.search(intent.search_query, allowed, pool)
+        candidates, compiled, candidate_count = self.find_candidates(intent, pool, notes)
         timed("search", t)
 
         t = time.perf_counter()
@@ -119,7 +136,7 @@ class RetrievalPipeline:
         scores = self.reranker.rerank(
             intent.search_query, [rerank_text(chunks[c.key]) for c in candidates]
         )
-        ranked = sorted(zip(candidates, scores, strict=True), key=lambda p: (-p[1], p[0].key))
+        ranked = [(candidates[i], scores[i]) for i in blend_order(scores)]
         timed("rerank", t)
 
         t = time.perf_counter()
@@ -142,7 +159,7 @@ class RetrievalPipeline:
             question=question,
             intent=intent,
             compiled=compiled,
-            candidate_count=len(allowed) if allowed is not None else None,
+            candidate_count=candidate_count,
             hits=hits,
             subgraph=graph,
             notes=notes,
