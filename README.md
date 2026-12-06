@@ -1,16 +1,65 @@
 # gitlab-graphrag
 
-A knowledge graph and GraphRAG assistant over GitLab repositories. It ingests code and CI
-configuration through an MCP server, stores them in Neo4j, and answers natural-language
-questions with citations that link to the exact file and lines.
+A knowledge graph and GraphRAG assistant over GitLab repositories. It reads code and CI
+configuration through an MCP server using a personal access token, stores them in Neo4j, and
+answers natural-language questions with citations that link to the exact file and lines.
 
-Status: **M4 - evaluation.** See `docs/design.md` for the architecture and the
-reasons behind each choice.
+Ask "which CI jobs extend a template?" or "how does the library read its configuration?" and
+get a short answer in which every statement ends in a numbered citation, each one a GitLab
+permalink at a pinned commit. `docs/design.md` explains the architecture and why each choice
+was made.
+
+## How it answers a question
+
+1. **Intent.** An LLM turns the question into typed JSON (what to search for, which projects,
+   CI jobs, stages, languages it names), checked against what the graph really contains.
+2. **Cypher filter.** The intent is compiled into a parameterised, read-only Cypher query that
+   narrows the candidate chunks. Names the user spelled out are hard filters; inferred
+   attributes only boost, so a wrong guess cannot hide the answer.
+3. **Hybrid search.** BM25 (Neo4j fulltext) and vector similarity (local embeddings) over the
+   candidates, fused with Reciprocal Rank Fusion, then reordered with a cross-encoder.
+4. **Subgraph traversal.** From each hit, one hop along whitelisted relationships (`EXTENDS`,
+   `NEEDS`, `IMPORTS`, `INCLUDES`, ...), so the answer sees a job's template or a module's
+   imports.
+5. **Post-filter.** Conditions on node properties from the question ("jobs in the test stage",
+   "using a python image") are applied to the hits and the neighbours.
+6. **Answer with citations.** The model sees only the numbered evidence. Citations to
+   evidence that does not exist are removed, links are attached from the graph (never from the
+   model's text), and an answer without a valid citation is flagged as not grounded. Questions
+   about the graph's shape (lists, counts) also get a guarded, read-only text-to-Cypher step.
+
+| Brief | Where |
+|---|---|
+| Knowledge graph of the repos | `graph/`: Repo, File, Symbol, Chunk, Job, Stage, Package nodes |
+| Code and CI through a PAT, via MCP | `ingest/`, `mcp_client.py` (GitLab MCP server over stdio) |
+| Filter with Cypher from NL intent | `query/intent.py`, `query/filters.py` |
+| Hybrid BM25 + vector hits | `query/search.py` |
+| Traverse the subgraph | `query/traverse.py` |
+| Post-filter on properties | `query/postfilter.py` |
+| Answer with citations to the file | `query/answer.py`, `query/evidence.py` |
+
+## What is in the graph
+
+The default set is four **public** GitLab.com projects in `configs/projects.txt`, chosen to
+cover different shapes: a small app with a CI file, a project whose pipeline only includes a
+built-in template, a multi-module Python library that generates CI pipelines, and a library of
+CI templates with includes, `extends` and `needs`. Public projects keep the demo reproducible:
+a reviewer can open every citation link, and no private code is stored in Neo4j or sent to an
+LLM.
+
+To cover everything your token can see, run `graphrag ingest --membership` (still public
+projects only), and add `--include-private` to include private ones on purpose.
+
+What is ingested, per project (all defaults can be changed in `.env`): at most 200 files of at
+most 200 KB each, CI files, READMEs and source first; text-like files only. Skipped, and
+counted in the ingest summary: lockfiles, vendored and build directories, minified files,
+binaries, and anything that looks like a secret (`.env`, keys, credentials, or content with a
+private key or access token).
 
 ## Setup
 
 Requirements: Python 3.11+, Node.js (for `npx`), a GitLab.com account, a free Neo4j AuraDB
-instance, and a Gemini API key.
+instance, and a Gemini API key (any LiteLLM model works through `LLM_MODEL`).
 
 ```bash
 python -m venv .venv && source .venv/bin/activate
@@ -18,95 +67,50 @@ make install
 cp .env.example .env     # then fill in the values below
 ```
 
-### 1. GitLab token
-GitLab.com > avatar > Edit profile > Access tokens > Add new token. Scopes: `read_api` and
-`read_repository` only. Put it in `.env` as `GITLAB_PERSONAL_ACCESS_TOKEN`. Never commit it.
+1. **GitLab token.** GitLab.com > avatar > Edit profile > Access tokens > Add new token.
+   Scopes: `read_api` and `read_repository` only. Set `GITLAB_PERSONAL_ACCESS_TOKEN` in `.env`.
+2. **Neo4j AuraDB Free.** Create an instance at console.neo4j.io. Save the generated password
+   immediately (it is shown once). Copy the `neo4j+s://...` URI into `NEO4J_URI`. AuraDB Free
+   pauses an idle instance, so resume it in the console if connections fail.
+3. **LLM key.** Create a key in Google AI Studio and set `GEMINI_API_KEY`.
 
-### 2. Neo4j AuraDB Free
-Create a free instance at console.neo4j.io. Save the generated password immediately (it is
-shown once). Copy the `neo4j+s://...` URI into `NEO4J_URI`.
+`.env` is git-ignored. Never commit it.
 
-### 3. LLM key
-Create a key in Google AI Studio and set `GEMINI_API_KEY`.
-
-## M0 check: which tools does the MCP server expose?
+## Run it
 
 ```bash
-make probe
-graphrag mcp-probe --call list_projects --args '{"membership": true, "per_page": 5}'
+make probe                    # optional: list the tools the MCP server exposes
+graphrag ingest               # projects in configs/projects.txt; or -p group/project
+graphrag parse                # offline: symbols, CI jobs, chunks, any problems
+graphrag neo4j-check          # verify the connection, create constraints and indexes
+graphrag load                 # parse, embed locally, write the graph
+graphrag graph-stats          # node / relationship / index counts, no secrets
 ```
 
-The tool names printed here decide how the ingester is written in the next milestone.
+**Ingest** reads each project through MCP at a pinned commit and writes
+`data/snapshots/<project>.jsonl`, one line per file with its permalink. Downloads are cached by
+git blob SHA in `.cache/`, so a second run fetches only what changed. GitLab.com's Free plan
+allows 100 API requests per minute and ingestion makes about one per file, so requests are
+paced to `INGEST_REQUESTS_PER_MINUTE` (default 80) and a 429 pauses all workers. A 200-file
+project takes a few minutes; if a run is interrupted, re-run it. The MCP server's log is in
+`.cache/mcp-server.log`.
 
-## Ingest repositories
+**Parse** extracts Python symbols and imports, GitLab CI stages, jobs, `needs`, `extends` and
+includes, and Markdown sections, then cuts every file into line-range chunks that carry a
+permalink. `--show gitlab-ci` prints the details of files whose path contains that text.
 
-```bash
-graphrag ingest                       # projects listed in configs/projects.txt
-graphrag ingest -p group/project      # or name projects explicitly
-```
+**Load** is idempotent per project (its nodes are deleted and rewritten), so re-running after a
+new commit leaves nothing stale. The first run downloads the embedding model (about 130 MB).
+`--no-embed` loads without vectors; `--only <project>` reloads one project. AuraDB Free allows
+200k nodes and 400k relationships; the four sample projects use a small fraction of that.
 
-This reads each project through MCP at a pinned commit and writes
-`data/snapshots/<project>.jsonl` (one line per file, with a permalink for citations).
-Downloads are cached by git blob SHA in `.cache/`, so a second run only fetches what changed.
-
-Rate limits: GitLab.com's Free plan allows 100 API requests per minute per user, and ingestion
-makes about one request per file. Requests are paced to `INGEST_REQUESTS_PER_MINUTE` (default
-80), a 429 pauses all workers, and progress is printed. A project of 200 files therefore takes
-a few minutes. If a run is interrupted, re-run it: downloaded files are cached, so it resumes.
-The MCP server's own log is written to `.cache/mcp-server.log`.
-
-Safety defaults:
-- **Public projects only.** Private code would be stored in Neo4j and sent to the LLM, and its
-  citation links would not open for a reviewer. `--include-private` overrides this on purpose.
-- **Secret-looking files are never ingested**: `.env`, keys, credentials, and any file whose
-  content contains a private key or an access token.
-- `--membership` also ingests every project your token can see (still public-only unless
-  combined with `--include-private`).
-
-## Parse
-
-```bash
-graphrag parse                      # symbols, CI jobs, chunks and any problems per project
-graphrag parse --show gitlab-ci     # details of files whose path contains this text
-```
-
-Parsing reads the snapshots offline (no GitLab, no network). It extracts Python symbols and
-imports, GitLab CI stages/jobs/`needs`/`extends`/includes, and Markdown sections, and cuts every
-file into line-range chunks that carry a permalink. Imports and CI includes that point at files
-in the same repository are resolved; anything else is recorded as external.
-
-## Load the graph into Neo4j
-
-```bash
-graphrag neo4j-check      # verifies the connection, creates constraints and indexes
-graphrag load             # parses snapshots, embeds chunks locally, writes the graph
-graphrag graph-stats      # node / relationship / index counts, no secrets in the output
-```
-
-The first `load` downloads the embedding model (about 130 MB) once. `--no-embed` loads the
-graph without vectors, `--only <project>` reloads a single project. Loads are idempotent per
-project: its nodes are deleted and rewritten, so re-running after a new commit leaves nothing
-stale. AuraDB Free allows 200k nodes and 400k relationships; the four sample projects use a
-small fraction of that.
-
-## Search (retrieval only)
-
-```bash
-graphrag search "which CI jobs extend a template and run in the test stage?" --explain
-graphrag search "how does the library read its configuration?" --no-rerank
-```
-
-Prints the hits with `file:lines` and a GitLab permalink at the pinned commit, plus the
-traversed subgraph. `--explain` shows the parsed intent, the Cypher filter and its parameters,
-and per-stage timings. The first run downloads the reranker (about 80 MB).
-Answer generation with citations is the next milestone.
-
-## Ask a question
+### Ask
 
 ```bash
 graphrag ask "which CI jobs extend a template?" --explain
 graphrag ask "how does the python library read its configuration?"
-graphrag serve                     # HTTP API on http://127.0.0.1:8000, docs at /docs
+graphrag search "which CI jobs run in the test stage?" --explain   # retrieval only
+graphrag serve                                                     # http://127.0.0.1:8000/docs
 ```
 
 ```bash
@@ -114,9 +118,10 @@ curl -s localhost:8000/ask -H 'content-type: application/json' \
   -d '{"question": "which jobs run in the test stage?", "explain": true}'
 ```
 
-Answers cite their evidence as `[n]`; each number maps to a GitLab permalink at the pinned
-commit (file and line range). Citations to evidence that does not exist are removed, and an
-answer with no valid citation is flagged as not grounded.
+`--explain` prints the parsed intent, the Cypher filter and its parameters, the evidence shown
+to the model, and per-stage timings. A question takes roughly 8 to 15 seconds on the free
+Gemini tier, most of it the two LLM calls. The first search downloads the reranker (about
+80 MB). `--no-rerank` turns it off.
 
 ## Evaluate
 
@@ -124,13 +129,14 @@ answer with no valid citation is flagged as not grounded.
 graphrag eval --check-labels        # every expected file in eval/questions.yaml exists in the graph
 graphrag eval                       # all variants, writes eval/results.md
 graphrag eval -v hybrid -v full --no-answers
+graphrag eval --delay 6             # space questions out if Gemini rate-limits
 ```
 
 `eval/questions.yaml` holds labelled questions (code, CI, lookup and structural), each with the
 files a correct answer must come from. The report is an ablation: BM25, vector, hybrid, plus
 rerank, plus the Cypher filter, and the full pipeline, with Hit@1/3/k, MRR, hit rate by question
 type, latency, and, for the full pipeline, how often the answer cites an expected file and is
-grounded. The free Gemini tier is rate limited, so questions are spaced by `--delay`.
+grounded.
 
 ### Results
 
@@ -168,6 +174,24 @@ pipeline is defined in `.gitlab-ci.py`, a Python script that generates the YAML.
 tagged as Python, not CI, and the reranker scores it poorly against "CI pipeline", so only plain
 hybrid search finds it.
 
+## Safety and limits
+
+- **Read-only everywhere.** The PAT has read scopes only, the MCP server runs read-only, and
+  every query runs in a Neo4j READ transaction. Generated Cypher is also checked: one
+  statement, no writes, procedures or comments, `LIMIT` at most 200, a 10 second timeout. The
+  check is a denylist, so the read-only transaction is what actually guarantees it.
+- **Repository text is untrusted.** The answer prompt tells the model to ignore instructions
+  inside the evidence, and the citation validator still applies. This reduces prompt-injection
+  risk; it does not remove it.
+- **Public projects by default**, with secret-looking files and contents never ingested.
+- **Scoped BM25.** The fulltext index cannot be restricted to a scope, so a scoped query
+  over-fetches (300, doubling up to 2400) and filters. In a much larger graph a very selective
+  scope could still miss hits.
+- **Free-tier realities.** Gemini's free tier is rate limited and a question takes seconds, not
+  milliseconds. AuraDB Free pauses idle instances.
+- **Answer quality** beyond retrieval is checked by reading, not scored: the evaluation grades
+  whether the right file was retrieved and cited.
+
 ## Development
 
 ```bash
@@ -175,4 +199,4 @@ make check    # ruff + pytest
 ```
 
 Branches follow `feat/...`, `fix/...`, `docs/...`, `chore/...`; commits follow Conventional
-Commits; changes land through pull requests with CI green.
+Commits; changes land through pull requests with CI green (Python 3.11 and 3.12).
