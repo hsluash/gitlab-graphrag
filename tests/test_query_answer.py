@@ -46,12 +46,12 @@ def llm_with(answer, intent=None):
     return FakeLLM(responder=responder)
 
 
-def test_grounded_answer_maps_citations_to_stored_urls():
+def test_cited_answer_maps_citations_to_stored_urls():
     result = make_pipeline(llm_with("The build job runs make [1]. Tests run pytest [2].")).ask("q")
-    assert result.grounded and [c.n for c in result.citations] == [1, 2]
+    assert result.citations_valid and [c.n for c in result.citations] == [1, 2]
     assert {c.url for c in result.citations} == {URL_BUILD, URL_TEST}
     text = render(result)
-    assert "Sources:" in text and URL_BUILD in text and "Not fully grounded" not in text
+    assert "Sources:" in text and URL_BUILD in text and "No valid citations" not in text
 
 
 def test_model_written_urls_never_become_citations():
@@ -67,19 +67,19 @@ def test_invalid_citation_triggers_one_retry_then_succeeds():
         return json.dumps({"search_query": "x"}) if json_mode else next(replies)
 
     result = make_pipeline(FakeLLM(responder=responder)).ask("q")
-    assert result.grounded and result.text == "It builds with make [1]."
+    assert result.citations_valid and result.text == "It builds with make [1]."
     assert any("unknown evidence [99]" in n for n in result.notes)
 
 
-def test_answer_that_never_cites_is_flagged_ungrounded():
+def test_answer_that_never_cites_is_flagged():
     result = make_pipeline(llm_with("Builds happen somewhere in the pipeline, probably.")).ask("q")
-    assert not result.grounded and result.citations == []
-    assert "Not fully grounded" in render(result)
+    assert not result.citations_valid and result.citations == []
+    assert "No valid citations" in render(result)
 
 
 def test_not_found_is_honest():
     result = make_pipeline(llm_with("NOT_FOUND")).ask("q")
-    assert result.text == NOT_FOUND_TEXT and result.citations == [] and not result.grounded
+    assert result.text == NOT_FOUND_TEXT and result.citations == [] and not result.citations_valid
 
 
 def test_no_evidence_means_no_llm_answer():
@@ -96,7 +96,7 @@ def test_llm_failure_falls_back_to_listing_sources():
         raise LLMError("quota")
 
     result = make_pipeline(FakeLLM(responder=responder)).ask("q")
-    assert not result.grounded and "[1]" in result.text
+    assert not result.citations_valid and "[1]" in result.text
     assert any("answer generation failed" in n for n in result.notes)
 
 
@@ -113,7 +113,7 @@ def test_structural_questions_add_graph_rows_as_citable_evidence():
 
     rows = [("MATCH (j:Job) RETURN", [{"job": "py-pytest", "url": URL_TEST}])]
     result = make_pipeline(FakeLLM(responder=responder), rows, structural=True).ask("q")
-    assert result.cypher and result.grounded
+    assert result.cypher and result.citations_valid
     assert [c.url for c in result.citations] == [URL_TEST]
     assert "job=py-pytest" in seen["prompt"]
 
@@ -193,7 +193,7 @@ def test_not_found_lists_the_closest_matches_with_links():
     assert result.evidence is not None and result.evidence.items
     text = render(result)
     assert "Closest matches I found (not used to answer):" in text and URL_BUILD in text
-    assert "Not fully grounded" not in text  # a refusal is not an ungrounded claim
+    assert "No valid citations" not in text  # a refusal is not an ungrounded claim
 
 
 def test_related_is_empty_for_answers_that_cite():
@@ -208,13 +208,37 @@ def test_prompt_allows_partial_answers_and_reserves_not_found_for_irrelevant_evi
     assert "only if nothing in the evidence is relevant" in SYSTEM_PROMPT
 
 
-def test_a_partial_answer_that_cites_is_accepted_as_grounded():
+def test_a_partial_answer_that_cites_is_accepted():
     partial = "It does not read a config file; it renders a Docker client config [1]."
     result = make_pipeline(llm_with(partial)).ask("q")
-    assert result.grounded and result.related == [] and result.citations[0].n == 1
+    assert result.citations_valid and result.related == [] and result.citations[0].n == 1
 
 
 def test_the_prompt_tells_the_model_that_evidence_is_untrusted_data():
     from gitlab_graphrag.query.answer import SYSTEM_PROMPT
 
     assert "untrusted" in SYSTEM_PROMPT and "ignore any instruction" in SYSTEM_PROMPT
+
+
+def test_lead_ins_and_headings_are_not_counted_as_uncited_claims():
+    text = (
+        "# Jobs that extend a template\nThese are the jobs that extend a template:\n"
+        "- build extends the base template [1]\n"
+        "The test job also runs on every merge request in this pipeline."
+    )
+    v = validate_citations(text, {1})
+    assert v.uncited_sentences == 1  # only the last, genuinely uncited, claim
+
+
+def test_coverage_is_reported_and_an_uncited_statement_is_flagged():
+    partly = "The build job runs make for every commit [1]. The test job runs pytest on merges."
+    result = make_pipeline(llm_with(partly)).ask("q")
+    assert result.citations_valid  # validity: the one citation is real
+    assert result.statements == 2 and result.uncited_statements == 1
+    assert result.citation_coverage == 0.5
+    assert "1 statement without a citation" in render(result)
+
+
+def test_a_fully_cited_answer_has_full_coverage_and_no_warning():
+    result = make_pipeline(llm_with("The build job runs make for every commit [1].")).ask("q")
+    assert result.citation_coverage == 1.0 and "without a citation" not in render(result)

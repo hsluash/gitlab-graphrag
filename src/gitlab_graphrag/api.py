@@ -34,7 +34,8 @@ class CitationOut(BaseModel):
 class AskResponse(BaseModel):
     answer: str
     citations: list[CitationOut]
-    grounded: bool
+    citations_valid: bool  # every [n] points at real evidence; not proof of support
+    citation_coverage: float | None = None  # share of claim-sized sentences with a citation
     related: list[CitationOut] = []
     cypher: str | None = None
     notes: list[str] = []
@@ -66,7 +67,8 @@ def create_app(get_pipeline: Callable[[], Asker]) -> FastAPI:
         response = AskResponse(
             answer=answer.text,
             citations=[CitationOut(n=c.n, title=c.title, url=c.url) for c in answer.citations],
-            grounded=answer.grounded,
+            citations_valid=answer.citations_valid,
+            citation_coverage=answer.citation_coverage,
             related=[CitationOut(n=c.n, title=c.title, url=c.url) for c in answer.related],
             cypher=answer.cypher,
             notes=answer.notes,

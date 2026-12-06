@@ -52,7 +52,7 @@ def test_rank_and_summary_numbers_are_exact():
         QuestionResult("a", "code", 1, 100),
         QuestionResult("b", "code", 3, 200),
         QuestionResult("c", "ci", None, 300),
-        QuestionResult("d", "ci", 2, 400, cited_hit=True, grounded=True, refused=False),
+        QuestionResult("d", "ci", 2, 400, cited_hit=True, citations_valid=True, refused=False),
     ]
     s = summarise("v", results, k=3)
     assert (s.hit_at_1, s.hit_at_3, s.hit_at_k) == (0.25, 0.75, 0.75)
@@ -103,7 +103,7 @@ def test_full_variant_with_answers_reports_citation_and_grounding():
     run = EvalRunner(pipeline.retrieval, pipeline, k=8)
     result = run.run("full", question())
     assert result.first_rank == 1 and result.evidence_hit is True
-    assert result.cited_hit is True and result.grounded is True and result.refused is False
+    assert result.cited_hit is True and result.citations_valid is True and result.refused is False
 
 
 def test_full_variant_without_answers_still_checks_evidence():
@@ -132,3 +132,16 @@ def test_check_labels_flags_files_missing_from_the_graph():
         ("ok", "*:.gitlab-ci.yml", 2),
         ("bad", "*:nope.py", 0),
     ]
+
+
+def test_validity_coverage_and_full_citation_are_reported_separately():
+    results = [
+        QuestionResult("a", "code", 1, 1, citations_valid=True, coverage=1.0),
+        QuestionResult("b", "code", 1, 1, citations_valid=True, coverage=0.5),
+        QuestionResult("c", "ci", 1, 1, citations_valid=False, coverage=0.0),
+        QuestionResult("d", "ci", 1, 1, refused=True),  # a refusal has no coverage to score
+    ]
+    s = summarise("full", results, k=3)
+    assert s.citations_valid == pytest.approx(2 / 3)
+    assert s.fully_cited == pytest.approx(1 / 3)
+    assert s.mean_coverage == pytest.approx(0.5)
