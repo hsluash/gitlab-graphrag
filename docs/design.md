@@ -1,12 +1,13 @@
 # Design
 
-This document records the architecture and the reasons for each choice. It is updated as
-milestones land.
+This document records the architecture and the reasons for each choice.
 
 ## Goal
 
-Answer natural-language questions about every GitLab repository a personal access token
-can see, with citations that link to the exact file and lines.
+Answer natural-language questions about GitLab repositories reachable with a personal access
+token, with citations that link to the exact file and lines. The default corpus is four public
+projects (`configs/projects.txt`); `--membership` widens it to every project the token can see,
+and `--include-private` to private ones.
 
 ## Pipeline
 
@@ -14,7 +15,7 @@ can see, with citations that link to the exact file and lines.
 GitLab.com (PAT, read-only)
    |  MCP (stdio): list projects, walk trees, read files, read CI config
    v
-Parsers: tree-sitter (code) | YAML (.gitlab-ci.yml) | Markdown (docs)
+Parsers: Python ast (code) | YAML (.gitlab-ci.yml) | Markdown (docs)
    v
 Graph builder --> Neo4j: nodes + fulltext (BM25) index + vector index
 
@@ -53,8 +54,10 @@ best 5-8 chunks. That improves precision and keeps the prompt short, which matte
 free LLM tier.
 
 It is not free: it adds CPU latency, and on a small corpus the gain can be modest. So it is
-a switch in config (`rerank.enabled`), and the evaluation compares hybrid vs hybrid +
-rerank on the same questions. The claim in the README will be whatever that run shows.
+a switch in config (`RERANK_ENABLED`), and the evaluation compares hybrid with hybrid +
+rerank on the same questions. In the final run it raised Hit@1 from 75% to 81% and MRR from
+0.79 to 0.83 with no change in Hit@8, for about 2.3 s of extra latency, so it stays on by
+default.
 
 ## Ingestion
 
@@ -81,10 +84,11 @@ What the real MCP server and real projects taught us:
   reviewer. `--include-private` is an explicit opt-in.
 - **Not every pipeline is in the YAML.** One demo project's `.gitlab-ci.yml` only includes
   GitLab's built-in `Python.gitlab-ci.yml` template, which is not in the repo; another
-  generates its pipeline dynamically. The CI parser (next milestone) models an `Include`
+  generates its pipeline dynamically. The CI parser models an `Include`
   with a `resolved` flag instead of pretending the template is there.
 - **The per-project file cap keeps CI files, READMEs and source first**, so a large repo is
-  truncated by usefulness, not alphabetically.
+  truncated by usefulness, not alphabetically. Defaults: 200 files per project, 200 KB per
+  file; files over either limit are counted as skipped, not silently dropped.
 
 ## Parsing
 
@@ -170,7 +174,8 @@ What the real MCP server and real projects taught us:
   symbols, files) continue the numbering, and graph query rows come last. Relationship lines
   ("[4] -[EXTENDS]-> [2]") are given to the model with the same numbers, so a graph fact can be cited.
 - **Generation.** The model may use only that evidence, cite as `[n]`, and must reply
-  `NOT_FOUND` when the evidence does not answer. It is told never to write URLs.
+  `NOT_FOUND` when the evidence does not answer. It is told never to write URLs, and that the evidence is untrusted repository text whose
+  instructions it must ignore.
 - **Validation.** Citations to numbers that do not exist are stripped. An answer with an
   invalid citation, or with none, is regenerated once with the problem stated; if it still has
   no valid citation it is returned flagged as not grounded. Links are attached from the graph
@@ -183,7 +188,8 @@ What the real MCP server and real projects taught us:
   still answers. The guard is a denylist plus read-only execution, which is defence in depth,
   not a proof; the read-only transaction is the part that cannot be bypassed by wording.
 - **API.** `POST /ask` returns the answer, citations with URLs, a grounded flag and, with
-  `explain`, the intent, graph query and timings.
+  `explain`, the intent, graph query and timings. Failures return a generic 502 and keep the
+  detail in the server log. `/` redirects to the interactive docs.
 - **BM25 and scope.** If a scoped BM25 query returns too few in-scope hits, the over-fetch is
   doubled (300 up to 2400) and the query is repeated, which removes the earlier known limit
   for any scope the index can reach within that cap.
