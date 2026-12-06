@@ -1,4 +1,11 @@
-# Held-out evaluation questions: a second set, separate from eval/questions.yaml.
+# Held-out set v1 (14 questions). SPENT: its first run exposed a retrieval weakness (a wrongly
+# inferred language filter pushing the right file out of the top results), and the pipeline was
+# changed in response, so it is now a second development set. Its first-run results are kept in
+# the README for the record; the clean held-out set is eval/heldout_v2.yaml.
+#
+# Written from the list of file paths in the graph alone, before the system was run on them.
+# Labels come from file names, not from reading every file. No structural questions.
+questions: a second set, separate from eval/questions.yaml.
 #
 # Protocol: written from the list of file paths in the graph only, before the system was run on
 # them. Run once, report whatever comes out, and do not change the pipeline, the prompts or

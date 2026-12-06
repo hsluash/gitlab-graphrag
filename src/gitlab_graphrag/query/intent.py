@@ -95,7 +95,9 @@ Fields (omit or leave empty anything the question does not state; never guess):
 - question_type: "structural" if the question asks to list, count or relate items by graph \
 structure (which jobs extend X, how many files import Y, what stages exist); otherwise "lookup".
 - projects: project paths from KNOWN PROJECTS the question is restricted to.
-- languages: from KNOWN LANGUAGES, only if the question names a language or file type.
+- languages: from KNOWN LANGUAGES, only if the question says the files or code to search are \
+in that language ("in the Python files", "the YAML"). A technology word that merely describes \
+the topic ("Python runtime version", "the Python template") is not a language filter.
 - path_contains: file path fragments the question names (e.g. "tests", "Dockerfile").
 - chunk_kinds: from KNOWN CHUNK KINDS, only if the question asks for that kind of thing \
 ("ci_job" for CI jobs, "function"/"class"/"method" for code).

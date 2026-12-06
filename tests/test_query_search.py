@@ -89,3 +89,28 @@ def test_fuse_rankings_rewards_a_chunk_that_ranks_well_in_both_scopes():
     fused = fuse_rankings([narrow, broad])
     assert [c.key for c in fused] == ["a", "b", "c"]  # a and b tie (both rank 1 and 2); c trails
     assert fused[0].rrf > fused[2].rrf
+
+
+def test_a_small_soft_weight_keeps_the_best_broad_hit_in_the_top_results():
+    from gitlab_graphrag.query.search import Candidate, fuse_rankings
+
+    best = Candidate("best")  # rank 1 in the broad list only (the file the question is about)
+    others = [Candidate(f"o{i}") for i in range(10)]  # fit the guessed scope and rank high too
+    broad = [best, *others]
+    narrow = list(others)
+
+    def rank_of_best(weight):
+        fused = fuse_rankings([narrow, broad], weights=[weight, 1.0])
+        return [c.key for c in fused].index("best") + 1
+
+    assert rank_of_best(1.0) > 8  # a full-weight wrong guess pushes it out of the top 8
+    assert rank_of_best(0.05) <= 4  # a nudge only reorders its neighbours
+
+
+def test_a_soft_only_match_still_surfaces_with_full_weight():
+    from gitlab_graphrag.query.search import Candidate, fuse_rankings
+
+    broad = [Candidate(f"b{i}") for i in range(10)]
+    narrow = [Candidate("scoped")]
+    fused = fuse_rankings([narrow, broad], weights=[1.0, 1.0])
+    assert fused[0].key == "scoped" or fused[1].key == "scoped"

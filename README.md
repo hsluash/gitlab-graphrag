@@ -209,6 +209,60 @@ pipeline is defined in `.gitlab-ci.py`, a Python script that generates the YAML.
 tagged as Python, not CI, and the reranker scores it poorly against "CI pipeline", so only plain
 hybrid search finds it.
 
+### Held-out results
+
+`eval/heldout.yaml` has 14 further questions, written from the list of file paths alone before
+the system was run on them, and run once with no changes afterwards (`eval/results-heldout.md`
+has the full report).
+
+| Variant | Hit@1 | Hit@3 | Hit@8 | MRR |
+|---|---|---|---|---|
+| BM25 only | 36% | 50% | 64% | 0.45 |
+| Vector only | 57% | 71% | 86% | 0.67 |
+| Hybrid (BM25 + vector, RRF) | 57% | 57% | 86% | 0.62 |
+| Hybrid + cross-encoder rerank | 50% | 57% | 79% | 0.56 |
+| Full pipeline | 50% | 57% | 86% | 0.58 |
+
+Compared with the development set (Hit@8 94%, MRR 0.80 for the full pipeline), retrieval is
+weaker on unseen questions, as expected. One question is 7 points here, so read the gaps loosely.
+
+- **Code questions hold up:** 100% Hit@8 for hybrid and for the full pipeline. The CI question
+  is found by every variant.
+- **Lookup questions are the weak spot** (60% for the full pipeline), where the answer lives in
+  a small or non-code file. `renovate.json` is never retrieved by any variant: the question
+  says "dependency updating" and the file has almost no matching words. `runtime.txt` is rank 1
+  in hybrid but missing once the Cypher filter is applied. `--explain` shows why: the parser
+  read "Python" in "Python runtime version" as a language filter (`python`, `yaml`), and the
+  chunks that fit it, which appear in both the scoped and the broad ranking, outscored a file
+  that is only rank 1 in the broad one. So the soft scope still lets a wrong guess push the
+  right file out of the top 8; it no longer excludes it outright. The answer step then
+  refused rather than guess a version, which is the intended failure mode.
+- **Two development-set conclusions did not replicate.** Vector alone beats hybrid on MRR here
+  (0.67 against 0.62), and the cross-encoder lowers Hit@1 and MRR where it raised them on the
+  development set. Across both sets it is roughly neutral for about 2.5 s extra, so treat it
+  as optional (`RERANK_ENABLED=false`, or `--no-rerank`).
+- **Answers:** 86% have valid citations, 82% cite every claim-sized sentence, mean citation
+  coverage is 92%, and 14% were refused, most likely the two questions whose files were not
+  retrieved; refusing is the intended behaviour when the evidence lacks the answer.
+
+**What changed afterwards, and what that does to this set.** The `runtime.txt` miss showed that
+the soft scope could still outrank the best broad hit. In response, inferred attributes are now
+weighted by question type (full weight for structural questions, a small nudge of 0.05 for
+lookups, so they only reorder neighbouring ranks), and the intent prompt no longer lets a
+topic word such as "Python runtime" become a language filter. Because the pipeline was
+changed in response to these 14 questions, they are now a second development set. The clean
+test is `eval/heldout_v2.yaml`: 15 new questions, written from the file list with different
+target files, run once with no tuning afterwards:
+
+```bash
+graphrag eval --check-labels --questions eval/heldout_v2.yaml
+graphrag eval --questions eval/heldout_v2.yaml --out eval/results-heldout-v2.md
+```
+
+It deliberately over-represents small, non-code files (policies, configs, templates), the weak
+spot found above, so compare it with the first held-out run as a whole, not category by
+category. Its results are not reported here until it has been run.
+
 ## Safety and limits
 
 This is a local demonstration, not a production service.
@@ -248,10 +302,12 @@ This is a local demonstration, not a production service.
 - **Scoped BM25.** The fulltext index cannot be restricted to a scope, so a scoped query
   over-fetches (300, doubling up to 2400) and filters. In a much larger graph a very selective
   scope could still miss hits.
-- **Evaluation limits.** 16 questions written while building the system; the soft-filter fix
-  was a response to this same set. A held-out set of 14 further questions (`eval/heldout.yaml`),
-  written from the file list alone, is run once and reported without tuning; see
-  `docs/design.md`. Its results, once run, are in `eval/results-heldout.md`.
+- **Evaluation limits.** The 16 development questions were written while building the system,
+  and the soft-filter fix was a response to them. The first held-out set (14 questions) exposed
+  another weakness and the pipeline was changed in response, so it is a development set too.
+  The clean test is held-out v2 (15 questions), run once; see `docs/design.md`. The samples are
+  small (one question is 6 to 7 points), the author wrote the questions and built the system, and a
+  hit means the right file was retrieved, not that the answer text was graded.
 - **Free-tier realities.** Gemini's free tier is rate limited and a question takes seconds.
   AuraDB Free pauses idle instances.
 

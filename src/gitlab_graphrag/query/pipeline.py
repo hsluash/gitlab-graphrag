@@ -62,6 +62,15 @@ class Retrieval:
     timings_ms: dict[str, int] = field(default_factory=dict)
 
 
+SOFT_WEIGHT_STRUCTURAL = 1.0  # "which jobs ...": kind and CI guesses are usually right
+SOFT_WEIGHT_LOOKUP = 0.05  # a nudge: inferred attributes must not outrank the best broad hits
+
+
+def soft_weight(intent: Intent) -> float:
+    """How far to trust the parser's inferred attributes (language, kind, path, CI)."""
+    return SOFT_WEIGHT_STRUCTURAL if intent.question_type == "structural" else SOFT_WEIGHT_LOOKUP
+
+
 class RetrievalPipeline:
     def __init__(
         self,
