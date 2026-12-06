@@ -132,6 +132,42 @@ rerank, plus the Cypher filter, and the full pipeline, with Hit@1/3/k, MRR, hit 
 type, latency, and, for the full pipeline, how often the answer cites an expected file and is
 grounded. The free Gemini tier is rate limited, so questions are spaced by `--delay`.
 
+### Results
+
+16 labelled questions over four public repositories; a question is a hit when one of its
+expected files is in the top 8 (`eval/results.md` has the full report, including the rank per
+question).
+
+| Variant | Hit@1 | Hit@3 | Hit@8 | MRR | Median |
+|---|---|---|---|---|---|
+| BM25 only | 56% | 88% | 88% | 0.68 | 0.4 s |
+| Vector only | 62% | 81% | 88% | 0.72 | 0.4 s |
+| Hybrid (BM25 + vector, RRF) | 75% | 81% | 94% | 0.79 | 0.5 s |
+| Hybrid + cross-encoder rerank | 81% | 81% | 94% | 0.83 | 2.8 s |
+| Full pipeline (intent, filter, rerank) | 69% | 94% | 94% | 0.80 | 7.7 s |
+
+In the full pipeline, 94% of answers were grounded (every `[n]` resolves to evidence), 88% cited
+an expected file, and one question was refused.
+
+What the ablation shows:
+
+- Fusing BM25 and vector search beats either alone (94% against 88% at Hit@8). BM25 is stronger
+  on exact names, vectors on descriptions.
+- The Cypher filter matters for structural questions ("which jobs extend a template"), which go
+  from 67% to 100%. On lookup questions it can move the right file from rank 1 to 2 or 3.
+- The first run showed the filter lowering Hit@8 from 94% to 75%, because attributes the parser
+  guessed (CI only, language, chunk kind) excluded the answer. Those are now soft: they boost
+  matching chunks and cannot exclude. The reranker's order is likewise fused with the retrieval
+  order instead of replacing it. See `docs/design.md`.
+
+Limits to keep in mind. There are 16 questions, so one question is 6 points and gaps of one or
+two questions are ties. I wrote the questions after exploring these repositories, and the soft
+filter was a response to this same set, so the numbers are partly in-sample. A hit means the right
+file was retrieved; it does not grade the wording of the answer. One known miss: the library's own
+pipeline is defined in `.gitlab-ci.py`, a Python script that generates the YAML. It is correctly
+tagged as Python, not CI, and the reranker scores it poorly against "CI pipeline", so only plain
+hybrid search finds it.
+
 ## Development
 
 ```bash
