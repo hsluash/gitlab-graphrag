@@ -119,3 +119,28 @@ def test_blob_cache_treats_corrupt_entry_as_miss(tmp_path):
     path.parent.mkdir(parents=True)
     path.write_text("{not json", encoding="utf-8")
     assert cache.get(blob) is None
+
+
+def test_discover_member_projects_pages_through_membership_results():
+    def project(n):
+        return {
+            "id": n,
+            "path_with_namespace": f"g/p{n}",
+            "web_url": f"https://gitlab.com/g/p{n}",
+            "default_branch": "main",
+            "visibility": "public" if n % 2 else "private",
+        }
+
+    pages = {1: [project(1), project(2)], 2: [project(3)]}
+    seen = []
+
+    class Client:
+        async def call_json(self, name, arguments=None):
+            seen.append((name, dict(arguments)))
+            return pages.get(arguments["page"], [])
+
+    found = run(GitLabSource(Client()).discover_member_projects(per_page=2))
+    assert [p.path_with_namespace for p in found] == ["g/p1", "g/p2", "g/p3"]
+    assert [p.is_public for p in found] == [True, False, True]
+    assert all(args["membership"] is True and args["archived"] is False for _, args in seen)
+    assert [args["page"] for _, args in seen] == [1, 2]
