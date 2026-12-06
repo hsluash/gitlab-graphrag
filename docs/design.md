@@ -55,11 +55,10 @@ free LLM tier.
 
 It is not free: it adds CPU latency, and on a small corpus the gain can be modest. So it is
 a switch in config (`RERANK_ENABLED`), and the evaluation compares hybrid with hybrid +
-rerank on the same questions. On the development set it raised Hit@1 from 75% to 81% and MRR from
-0.79 to 0.83 with no change in Hit@8, but on the held-out set it lowered both (Hit@1 57% to
-50%, MRR 0.62 to 0.56). Across the two sets it is roughly neutral for about 2.5 s of extra
-latency per question; it is left on by default only because the development result came first,
-and `RERANK_ENABLED=false` is a reasonable setting.
+rerank on the same questions. Across the three question sets its effect on Hit@1 was +6, -7 and +6 points and Hit@8 fell on
+two of them, for 2 to 3.5 s of extra latency per question, so it is not a reliable gain. It is
+left on by default only because the full pipeline was evaluated with it, and
+`RERANK_ENABLED=false` is a reasonable setting.
 
 ## Ingestion
 
@@ -160,7 +159,8 @@ What the real MCP server and real projects taught us:
    `runtime.txt`), because chunks in both rankings outscore one that is only rank 1 in the broad
    list. The weight is now 1.0 for structural questions, where the kind and CI guesses are
    usually right, and 0.05 for lookups, where it only reorders neighbouring ranks; the intent
-   prompt also says a topic word is not a language filter.
+   prompt also says a topic word is not a language filter. This did not fully resolve the
+   `runtime.txt` case, so there is a second, undiagnosed cause.
 3. **Hybrid search.** BM25 over the fulltext index and vector similarity, fused with
    Reciprocal Rank Fusion (k=60), which needs no score calibration. With a candidate set the
    vector side is an exact cosine scan over those candidates; without one it uses the ANN
@@ -238,18 +238,19 @@ the soft-filter change was a response to results on them, so they are a developm
 **Held-out v1** (`eval/heldout.yaml`, 14 questions) was written from the list of file paths in
 the graph alone, before the system was run on it. Its first run: Hit@8 for the full pipeline
 94% to 86%, MRR 0.80 to 0.58; code questions held up, lookups in small or non-code files
-(`renovate.json`, `runtime.txt`) did not. The cause of the `runtime.txt` miss was confirmed with
-`--explain`, and the pipeline was then changed (weighted soft scope, stricter language rule in
-the intent prompt). That makes v1 a development set from then on; its original numbers stay in
+(`renovate.json`, `runtime.txt`) did not. One cause of the `runtime.txt` miss was confirmed with
+`--explain` (a wrongly inferred language filter), and the pipeline was then changed (weighted soft scope, stricter language rule in
+the intent prompt; the parser still guessed a language afterwards). That makes v1 a development set from then on; its original numbers stay in
 the README for the record.
 
 **Held-out v2** (`eval/heldout_v2.yaml`, 15 questions) is the clean test after that change:
-different target files, written from the same file list, run once, no change afterwards.
-
-```bash
-graphrag eval --check-labels --questions eval/heldout_v2.yaml
-graphrag eval --questions eval/heldout_v2.yaml --out eval/results-heldout-v2.md
-```
+different target files, written from the same file list, run once, no change afterwards. Full
+pipeline: Hit@8 93%, MRR 0.72, citations valid 93% (plain hybrid search: 87% and 0.59). The
+README has the tables and the reading. In short, the extra stages do not reliably beat
+hybrid search on retrieval metrics (40 of 45 questions in the top 8 for both across the three
+sets); their value is structural questions, CI-scoped questions and the cited answers. The
+`runtime.txt` miss was not fully fixed by the change, so the filter stage can still lose a small
+file that hybrid search ranks first; that is an open item.
 
 Limits: labels come from file names, so a hit means the right file was retrieved, not that its
 text was graded; there are no structural questions, because their answers cannot be labelled
