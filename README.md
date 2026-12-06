@@ -170,98 +170,96 @@ citations, and cites every claim-sized sentence.
 
 ### Results
 
-16 labelled questions over four public repositories; a question is a hit when one of its
-expected files is in the top 8 (`eval/results.md` has the full report, including the rank per
-question).
+Three question sets over the four repositories; a question is a hit when one of its expected
+files is in the top 8. All numbers below are from the final pipeline. The reports are in
+`eval/` (`results.md`, `results-v1-rerun.md`, `results-heldout-v2.md`, and the first held-out
+run, `results-heldout.md`).
+
+| Set | What it is |
+|---|---|
+| Development (16) | written while building; the pipeline was tuned on it |
+| Held-out v1 (14) | written from the file list before running; its first run exposed a weakness and the pipeline was changed, so it is a development set too |
+| Held-out v2 (15) | written after that change, with different target files; run once, nothing changed afterwards |
+
+**Held-out v2, the clean test**
+
+| Variant | Hit@1 | Hit@3 | Hit@8 | MRR | Median |
+|---|---|---|---|---|---|
+| BM25 only | 47% | 47% | 60% | 0.49 | 0.5 s |
+| Vector only | 53% | 73% | 73% | 0.62 | 0.4 s |
+| Hybrid (BM25 + vector, RRF) | 47% | 67% | 87% | 0.59 | 0.6 s |
+| Hybrid + cross-encoder rerank | 53% | 60% | 80% | 0.60 | 4.1 s |
+| Hybrid + rerank + Cypher filter | 53% | 67% | 87% | 0.62 | 6.4 s |
+| Full pipeline (intent, filter, rerank) | 60% | 80% | 93% | 0.72 | 7.9 s |
+
+**Development set**
 
 | Variant | Hit@1 | Hit@3 | Hit@8 | MRR | Median |
 |---|---|---|---|---|---|
 | BM25 only | 56% | 88% | 88% | 0.68 | 0.4 s |
 | Vector only | 62% | 81% | 88% | 0.72 | 0.4 s |
-| Hybrid (BM25 + vector, RRF) | 75% | 81% | 94% | 0.79 | 0.5 s |
-| Hybrid + cross-encoder rerank | 81% | 81% | 94% | 0.83 | 2.8 s |
-| Full pipeline (intent, filter, rerank) | 69% | 94% | 94% | 0.80 | 7.7 s |
+| Hybrid (BM25 + vector, RRF) | 75% | 81% | 94% | 0.79 | 0.6 s |
+| Hybrid + cross-encoder rerank | 81% | 81% | 94% | 0.83 | 2.9 s |
+| Hybrid + rerank + Cypher filter | 50% | 88% | 94% | 0.67 | 6.6 s |
+| Full pipeline (intent, filter, rerank) | 62% | 94% | 94% | 0.76 | 8.2 s |
 
-In the full pipeline, 94% of answers had **valid citations** (at least one `[n]`, and every
-`[n]` points at evidence that exists) and 88% cited an expected file; one question was refused.
-Validity is not support: it does not show that the cited text backs the statement, or that
-every statement is cited. The evaluation now also reports citation coverage (the share of
-claim-sized sentences that carry a citation); that figure comes with the next `graphrag eval`
-run. Whether the cited evidence actually supports each claim is **not measured**: it needs a
-human read or a separate judge, and neither has been done.
+**Full pipeline against plain hybrid search, across sets**
 
-What the ablation shows:
+| Set | Hybrid Hit@1 / Hit@8 / MRR | Full pipeline Hit@1 / Hit@8 / MRR |
+|---|---|---|
+| Development (16) | 75% / 94% / 0.79 | 62% / 94% / 0.76 |
+| Held-out v1, rerun (14) | 57% / 86% / 0.62 | 64% / 79% / 0.68 |
+| Held-out v2 (15) | 47% / 87% / 0.59 | 60% / 93% / 0.72 |
+| All 45 questions | 27 of 45 / 40 of 45 | 28 of 45 / 40 of 45 |
 
-- Fusing BM25 and vector search beats either alone (94% against 88% at Hit@8). BM25 is stronger
-  on exact names, vectors on descriptions.
-- The Cypher filter matters for structural questions ("which jobs extend a template"), which go
-  from 67% to 100%. On lookup questions it can move the right file from rank 1 to 2 or 3.
-- The first run showed the filter lowering Hit@8 from 94% to 75%, because attributes the parser
-  guessed (CI only, language, chunk kind) excluded the answer. Those are now soft: they boost
-  matching chunks and cannot exclude. The reranker's order is likewise fused with the retrieval
-  order instead of replacing it. See `docs/design.md`.
+How to read this, honestly:
 
-Limits to keep in mind. There are 16 questions, so one question is 6 points and gaps of one or
-two questions are ties. I wrote the questions after exploring these repositories, and the soft
-filter was a response to this same set, so the numbers are partly in-sample. A hit means the right
-file was retrieved; it does not grade the wording of the answer. One known miss: the library's own
-pipeline is defined in `.gitlab-ci.py`, a Python script that generates the YAML. It is correctly
-tagged as Python, not CI, and the reranker scores it poorly against "CI pipeline", so only plain
-hybrid search finds it.
+- **Hybrid search is a strong baseline, and the extra retrieval stages do not reliably beat it.**
+  Over the 45 questions both reach the right file in the top 8 for 40 of them (89%). The full
+  pipeline puts it first slightly more often on two of three sets and less often on the third.
+  One question is 6 to 7 points, so these gaps are within noise.
+- **Fusing BM25 and vector search beats either alone** (held-out v2: 87% against 60% and
+  73% at Hit@8). BM25 is stronger on exact names, vectors on descriptions.
+- **The intent, filter and graph stages earn their place on specific kinds of question**, not
+  on aggregate retrieval. Structural questions ("which jobs extend a template") reach 100% only
+  through them (67% in plain hybrid), and in held-out v2 the CI-scoped question was found only
+  with the filter (0% to 100% for the CI type). The same stages also produce the cited answers
+  and the refusals.
+- **The cross-encoder reranker is not a reliable gain.** Hit@1 moved +6, -7 and +6 points on the
+  three sets and Hit@8 fell on two, for 2 to 3.5 s of extra latency. `RERANK_ENABLED=false` (or
+  `--no-rerank`) is a reasonable setting.
+- **Answers.** In the full pipeline, citations were valid (at least one `[n]`, every `[n]` points
+  at evidence that exists) for 94%, 86% and 93% of answers on the three sets; between 86% and
+  100% of them cited every claim-sized sentence (mean coverage 98% to 100%); 6% to 14% were
+  refused, mostly where the right file had not been retrieved. Validity and coverage are not
+  support: whether the cited text actually backs each claim is **not measured**.
 
-### Held-out results
+**Known failures.**
 
-`eval/heldout.yaml` has 14 further questions, written from the list of file paths alone before
-the system was run on them, and run once with no changes afterwards (`eval/results-heldout.md`
-has the full report).
+- `renovate.json` was never retrieved by any variant: the question says "dependency updating"
+  and never names Renovate, and the file has almost no matching words.
+- `runtime.txt` and `tox.ini` are found at rank 1 by plain hybrid search and lost once the filter
+  stage is added. The first held-out run showed that a wrongly inferred language filter ("Python
+  runtime" read as a language) could do this, and the soft scope was then down-weighted for
+  lookup questions and the intent prompt tightened. The parser still returned `python` as a
+  language afterwards, so the prompt rule did not stop the guess, and `runtime.txt` is still lost
+  with or without the reranker. Filter and full search with the parser's rewritten query inside
+  one project, plain hybrid with the raw question over the whole graph; that difference is the
+  leading suspect, but it was not confirmed, so the cause is not diagnosed.
+- `.gitlab-ci.py`, the library's own pipeline, is a Python script that generates the YAML. It
+  is correctly tagged as Python, not CI, and only plain hybrid search finds it.
+- The answer text is not graded; a hit means the right file was retrieved.
 
-| Variant | Hit@1 | Hit@3 | Hit@8 | MRR |
-|---|---|---|---|---|
-| BM25 only | 36% | 50% | 64% | 0.45 |
-| Vector only | 57% | 71% | 86% | 0.67 |
-| Hybrid (BM25 + vector, RRF) | 57% | 57% | 86% | 0.62 |
-| Hybrid + cross-encoder rerank | 50% | 57% | 79% | 0.56 |
-| Full pipeline | 50% | 57% | 86% | 0.58 |
-
-Compared with the development set (Hit@8 94%, MRR 0.80 for the full pipeline), retrieval is
-weaker on unseen questions, as expected. One question is 7 points here, so read the gaps loosely.
-
-- **Code questions hold up:** 100% Hit@8 for hybrid and for the full pipeline. The CI question
-  is found by every variant.
-- **Lookup questions are the weak spot** (60% for the full pipeline), where the answer lives in
-  a small or non-code file. `renovate.json` is never retrieved by any variant: the question
-  says "dependency updating" and the file has almost no matching words. `runtime.txt` is rank 1
-  in hybrid but missing once the Cypher filter is applied. `--explain` shows why: the parser
-  read "Python" in "Python runtime version" as a language filter (`python`, `yaml`), and the
-  chunks that fit it, which appear in both the scoped and the broad ranking, outscored a file
-  that is only rank 1 in the broad one. So the soft scope still lets a wrong guess push the
-  right file out of the top 8; it no longer excludes it outright. The answer step then
-  refused rather than guess a version, which is the intended failure mode.
-- **Two development-set conclusions did not replicate.** Vector alone beats hybrid on MRR here
-  (0.67 against 0.62), and the cross-encoder lowers Hit@1 and MRR where it raised them on the
-  development set. Across both sets it is roughly neutral for about 2.5 s extra, so treat it
-  as optional (`RERANK_ENABLED=false`, or `--no-rerank`).
-- **Answers:** 86% have valid citations, 82% cite every claim-sized sentence, mean citation
-  coverage is 92%, and 14% were refused, most likely the two questions whose files were not
-  retrieved; refusing is the intended behaviour when the evidence lacks the answer.
-
-**What changed afterwards, and what that does to this set.** The `runtime.txt` miss showed that
-the soft scope could still outrank the best broad hit. In response, inferred attributes are now
-weighted by question type (full weight for structural questions, a small nudge of 0.05 for
-lookups, so they only reorder neighbouring ranks), and the intent prompt no longer lets a
-topic word such as "Python runtime" become a language filter. Because the pipeline was
-changed in response to these 14 questions, they are now a second development set. The clean
-test is `eval/heldout_v2.yaml`: 15 new questions, written from the file list with different
-target files, run once with no tuning afterwards:
-
-```bash
-graphrag eval --check-labels --questions eval/heldout_v2.yaml
-graphrag eval --questions eval/heldout_v2.yaml --out eval/results-heldout-v2.md
-```
-
-It deliberately over-represents small, non-code files (policies, configs, templates), the weak
-spot found above, so compare it with the first held-out run as a whole, not category by
-category. Its results are not reported here until it has been run.
+**How the held-out protocol went.** Held-out v1 was run once and showed Hit@8 of 86% and MRR
+0.58 for the full pipeline against 94% and 0.80 on the development set. Its `--explain` output
+confirmed one cause for one miss, the pipeline was changed in response (weight of inferred
+attributes by question type: 1.0 for structural questions and 0.05 for lookups; and a rule in
+the intent prompt that a topic word is not a language filter, which did not stop the parser from
+guessing a language), and v1 became a development set.
+Held-out v2 was then written and run once, with no change afterwards. Its set deliberately
+over-represents small non-code files, so compare it with v1 overall, not by category. The
+author also built the system, so these are checks against tuning to specific questions, not an
+independent benchmark.
 
 ## Safety and limits
 
@@ -305,7 +303,8 @@ This is a local demonstration, not a production service.
 - **Evaluation limits.** The 16 development questions were written while building the system,
   and the soft-filter fix was a response to them. The first held-out set (14 questions) exposed
   another weakness and the pipeline was changed in response, so it is a development set too.
-  The clean test is held-out v2 (15 questions), run once; see `docs/design.md`. The samples are
+  The clean test is held-out v2 (15 questions), run once, with no change afterwards; see
+  `docs/design.md`. The samples are
   small (one question is 6 to 7 points), the author wrote the questions and built the system, and a
   hit means the right file was retrieved, not that the answer text was graded.
 - **Free-tier realities.** Gemini's free tier is rate limited and a question takes seconds.
