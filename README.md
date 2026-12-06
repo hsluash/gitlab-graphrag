@@ -25,7 +25,8 @@ was made.
    "using a python image") are applied to the hits and the neighbours.
 6. **Answer with citations.** The model sees only the numbered evidence. Citations to
    evidence that does not exist are removed, links are attached from the graph (never from the
-   model's text), and an answer without a valid citation is flagged as not grounded. Questions
+   model's text), and an answer with no valid citation, or with uncited claim-sized sentences, is
+   flagged. Questions
    about the graph's shape (lists, counts) also get a guarded, read-only text-to-Cypher step.
 
 | Brief | Where |
@@ -53,8 +54,8 @@ projects only), and add `--include-private` to include private ones on purpose.
 What is ingested, per project (all defaults can be changed in `.env`): at most 200 files of at
 most 200 KB each, CI files, READMEs and source first; text-like files only. Skipped, and
 counted in the ingest summary: lockfiles, vendored and build directories, minified files,
-binaries, and anything that looks like a secret (`.env`, keys, credentials, or content with a
-private key or access token).
+binaries, and files that look like secrets (`.env`, key and credential file names, or content
+matching a known token format; see Safety and limits for what this does and does not catch).
 
 ## Setup
 
@@ -123,6 +124,33 @@ to the model, and per-stage timings. A question takes roughly 8 to 15 seconds on
 Gemini tier, most of it the two LLM calls. The first search downloads the reranker (about
 80 MB). `--no-rerank` turns it off.
 
+### Example
+
+```bash
+graphrag ask "which CI jobs extend a template?" --explain
+```
+
+The answer ends with the sources it cited, each a permalink at the pinned commit with the line
+range (this is real output, shortened to the sources block):
+
+```text
+Sources:
+[1] to-be-continuous/python / templates/gitlab-ci-python.yml:1711-1725 (ci_job py-isort)
+    https://gitlab.com/to-be-continuous/python/-/blob/575e72993a57943a6ae2829c79a462a896f562e4/templates/gitlab-ci-python.yml#L1711-1725
+[2] to-be-continuous/python / templates/gitlab-ci-python.yml:1591-1612 (ci_job .python-test)
+    https://gitlab.com/to-be-continuous/python/-/blob/575e72993a57943a6ae2829c79a462a896f562e4/templates/gitlab-ci-python.yml#L1591-1612
+[3] graph query: py-unittest
+    https://gitlab.com/to-be-continuous/python/-/blob/575e72993a57943a6ae2829c79a462a896f562e4/templates/gitlab-ci-python.yml#L1861-1880
+[4] graph query: py-pytest
+    https://gitlab.com/to-be-continuous/python/-/blob/575e72993a57943a6ae2829c79a462a896f562e4/templates/gitlab-ci-python.yml#L1881-1896
+[5] graph query: py-nosetests
+    https://gitlab.com/to-be-continuous/python/-/blob/575e72993a57943a6ae2829c79a462a896f562e4/templates/gitlab-ci-python.yml#L1897-1912
+```
+
+Items 3 to 5 come from the guarded graph query (the structural step), items 1 and 2 from hybrid
+retrieval; the long hash in each URL is the commit the graph was built from, so the links keep
+pointing at the same lines.
+
 ## Evaluate
 
 ```bash
@@ -135,8 +163,8 @@ graphrag eval --delay 6             # space questions out if Gemini rate-limits
 `eval/questions.yaml` holds labelled questions (code, CI, lookup and structural), each with the
 files a correct answer must come from. The report is an ablation: BM25, vector, hybrid, plus
 rerank, plus the Cypher filter, and the full pipeline, with Hit@1/3/k, MRR, hit rate by question
-type, latency, and, for the full pipeline, how often the answer cites an expected file and is
-grounded.
+type, latency, and, for the full pipeline, how often the answer cites an expected file, has valid
+citations, and cites every claim-sized sentence.
 
 ### Results
 
@@ -152,8 +180,13 @@ question).
 | Hybrid + cross-encoder rerank | 81% | 81% | 94% | 0.83 | 2.8 s |
 | Full pipeline (intent, filter, rerank) | 69% | 94% | 94% | 0.80 | 7.7 s |
 
-In the full pipeline, 94% of answers were grounded (every `[n]` resolves to evidence), 88% cited
-an expected file, and one question was refused.
+In the full pipeline, 94% of answers had **valid citations** (at least one `[n]`, and every
+`[n]` points at evidence that exists) and 88% cited an expected file; one question was refused.
+Validity is not support: it does not show that the cited text backs the statement, or that
+every statement is cited. The evaluation now also reports citation coverage (the share of
+claim-sized sentences that carry a citation); that figure comes with the next `graphrag eval`
+run. Whether the cited evidence actually supports each claim is **not measured**: it needs a
+human read or a separate judge, and neither has been done.
 
 What the ablation shows:
 
@@ -176,21 +209,48 @@ hybrid search finds it.
 
 ## Safety and limits
 
+This is a local demonstration, not a production service.
+
+**What is in place**
 - **Read-only everywhere.** The PAT has read scopes only, the MCP server runs read-only, and
   every query runs in a Neo4j READ transaction. Generated Cypher is also checked: one
   statement, no writes, procedures or comments, `LIMIT` at most 200, a 10 second timeout. The
   check is a denylist, so the read-only transaction is what actually guarantees it.
+- **Secrets stay out of storage.** Secret-looking file names are never downloaded. Downloaded
+  content is scanned before anything is written; a file that matches is not cached or
+  ingested, and only a marker (blob id and reason, no content) is kept so it is not fetched
+  again. Cache entries written by an older version are purged on the next ingest.
+- **The scanner is a best-effort screen, not a secret scanner.** It matches a handful of
+  well-known formats (private key blocks, GitLab, GitHub, AWS, Google, Slack, Stripe and
+  `sk-` style tokens). Passwords, connection strings and unusual tokens are not caught. Do not
+  ingest private or regulated repositories without a proper scanner and a review.
+- **The MCP server gets an allowlisted environment** (PATH, home and temp directories, proxy
+  and certificate settings, npm configuration), not your whole shell environment. Name extra
+  variables in `MCP_PASSTHROUGH_ENV` if a setup needs them.
+- **Public projects by default.** Private ones need `--include-private`.
 - **Repository text is untrusted.** The answer prompt tells the model to ignore instructions
   inside the evidence, and the citation validator still applies. This reduces prompt-injection
   risk; it does not remove it.
-- **Public projects by default**, with secret-looking files and contents never ingested.
+
+**What is not in place** (needed before any shared or production use)
+- **The API has no authentication, rate limiting, per-repository access control, request
+  logging or monitoring.** It binds to `127.0.0.1` by default and `graphrag serve` warns
+  when asked to bind elsewhere. Anyone who can reach `/ask` can query everything indexed and
+  spend the LLM quota, which matters most if private repositories are ingested. Errors return a
+  generic 502 and keep detail in the server log.
+- **No claim of semantic grounding.** Citation validity and coverage are checked; whether the
+  cited text supports a statement is not.
+- **Dependencies are not locked.** `pyproject.toml` sets lower bounds only. To reproduce an
+  exact environment, run `pip freeze > constraints.txt` in a working virtualenv and install
+  with `pip install -c constraints.txt -e ".[dev]"`.
 - **Scoped BM25.** The fulltext index cannot be restricted to a scope, so a scoped query
   over-fetches (300, doubling up to 2400) and filters. In a much larger graph a very selective
   scope could still miss hits.
-- **Free-tier realities.** Gemini's free tier is rate limited and a question takes seconds, not
-  milliseconds. AuraDB Free pauses idle instances.
-- **Answer quality** beyond retrieval is checked by reading, not scored: the evaluation grades
-  whether the right file was retrieved and cited.
+- **Evaluation limits.** 16 questions written while building the system; the soft-filter fix
+  was a response to this same set. A held-out set (`eval/heldout.yaml`, run once, no tuning
+  afterwards) is the way to check generalisation; see `docs/design.md`.
+- **Free-tier realities.** Gemini's free tier is rate limited and a question takes seconds.
+  AuraDB Free pauses idle instances.
 
 ## Development
 

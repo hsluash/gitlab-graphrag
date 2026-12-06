@@ -73,7 +73,11 @@ What the real MCP server and real projects taught us:
   hit is always correct and re-runs download only changed files.
 - **Public repos contain secrets.** `gitlab-examples/python-getting-started` commits a
   `.env` file. Ingestion denies secret-looking names, and scans content for private keys and
-  tokens, because everything ingested is later stored in Neo4j and may be sent to an LLM.
+  tokens, because everything ingested is later stored in Neo4j and may be sent to an LLM. The
+  content scan runs before the cache write, so a credential is never persisted anywhere; a
+  marker (blob id and reason) is stored instead so the file is not downloaded again. The
+  scan is a short list of well-known token formats, a best-effort screen and not a secret
+  scanner; the README says so.
 - **GitLab.com's Free plan allows 100 API requests per minute, and MCP reads one file per
   request.** A first run with six unpaced workers hit a 429 within a minute. Requests now
   go through one shared pacer (default 80 per minute), a 429 pauses every worker for 30
@@ -176,10 +180,16 @@ What the real MCP server and real projects taught us:
 - **Generation.** The model may use only that evidence, cite as `[n]`, and must reply
   `NOT_FOUND` when the evidence does not answer. It is told never to write URLs, and that the evidence is untrusted repository text whose
   instructions it must ignore.
-- **Validation.** Citations to numbers that do not exist are stripped. An answer with an
-  invalid citation, or with none, is regenerated once with the problem stated; if it still has
-  no valid citation it is returned flagged as not grounded. Links are attached from the graph
-  after validation, so a hallucinated URL cannot reach the user.
+- **Validation.** Three different things can be meant by "grounded", and only two are checked:
+
+  | Measure | Meaning | Status |
+  |---|---|---|
+  | Citation validity | every `[n]` refers to evidence that exists, and there is at least one | enforced; invalid numbers are stripped, a bad answer is regenerated once |
+  | Citation coverage | claim-sized sentences carry a citation (lead-ins and headings do not count) | measured and reported per answer and in the evaluation; not enforced, since a crude sentence splitter would trigger needless retries |
+  | Evidence support | the cited text actually supports the statement | **not checked**; needs a human read or a separate judge |
+
+  Links are attached from the graph after validation, so a hallucinated URL cannot reach the
+  user. The evaluation's earlier "grounded" figure (94%) is the first row only.
 - **Structural questions** (lists and counts by graph shape) additionally get a guarded
   text-to-Cypher step: the model proposes one statement, which must be a single read-only
   MATCH/WITH/UNWIND ... RETURN, with no procedures, comments or writes, LIMIT at most 200, a
@@ -212,3 +222,26 @@ Limits to keep in mind when reading the numbers: the set is small (a handful of 
 a percentage a lot), labels are any-of file matches rather than line-level, and "hit" measures
 retrieval, not whether the prose answer is correct, which still needs reading. Results are written
 to `eval/results.md` with a per-question rank table so a regression can be traced to a question.
+
+## Held-out evaluation
+
+The 16 questions in `eval/questions.yaml` were written while the system was being built, and
+the soft-filter change was a response to results on them, so they are a development set. To
+check generalisation, write a second set (`eval/heldout.yaml`) **before** looking at any result
+on it, from the files in the graph rather than from what the system already answers well, and
+run it once:
+
+```bash
+graphrag eval --check-labels --questions eval/heldout.yaml
+graphrag eval --questions eval/heldout.yaml --out eval/results-heldout.md
+```
+
+Report whatever comes out. Changing the pipeline after seeing held-out results turns it back
+into a development set.
+
+## Production gaps
+
+Known and deliberately out of scope for the assignment: authentication and authorisation on
+the API (and per-repository access control, essential if private code is ingested), rate
+limiting, request logging and monitoring, a real secret scanner and data-classification step
+before ingestion, a locked dependency set, and a semantic evidence-support check.
