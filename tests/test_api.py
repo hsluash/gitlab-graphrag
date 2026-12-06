@@ -51,4 +51,11 @@ def test_validation_and_errors_are_clean():
     assert c.post("/ask", json={"question": "a"}).status_code == 422
     assert c.post("/ask", json={"question": "abc", "k": 99}).status_code == 422
     response = c.post("/ask", json={"question": "abc"})
-    assert response.status_code == 502 and "neo4j down" in response.json()["detail"]
+    detail = response.json()["detail"]
+    assert response.status_code == 502 and "RuntimeError" in detail
+    assert "neo4j down" not in detail  # internals stay in the server log
+
+
+def test_root_redirects_to_the_docs():
+    response = client(StubPipeline()).get("/", follow_redirects=False)
+    assert response.status_code in (302, 307) and response.headers["location"] == "/docs"

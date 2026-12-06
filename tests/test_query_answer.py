@@ -212,3 +212,9 @@ def test_a_partial_answer_that_cites_is_accepted_as_grounded():
     partial = "It does not read a config file; it renders a Docker client config [1]."
     result = make_pipeline(llm_with(partial)).ask("q")
     assert result.grounded and result.related == [] and result.citations[0].n == 1
+
+
+def test_the_prompt_tells_the_model_that_evidence_is_untrusted_data():
+    from gitlab_graphrag.query.answer import SYSTEM_PROMPT
+
+    assert "untrusted" in SYSTEM_PROMPT and "ignore any instruction" in SYSTEM_PROMPT
