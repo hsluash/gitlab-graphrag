@@ -74,3 +74,34 @@ def test_server_env_withholds_unrelated_secrets(monkeypatch):
     assert "NEO4J_PASSWORD" not in env and "GEMINI_API_KEY" not in env
     assert "PATH" in env
     assert env["GITLAB_PERSONAL_ACCESS_TOKEN"] == "glpat-x"
+
+
+def test_server_env_is_an_allowlist_not_the_whole_environment(monkeypatch):
+    for name, value in {
+        "AWS_SECRET_ACCESS_KEY": "a",
+        "GITHUB_TOKEN": "b",
+        "SOME_SERVICE_API_KEY": "c",
+        "NPM_TOKEN": "d",
+        "HTTPS_PROXY": "http://proxy:3128",
+        "npm_config_registry": "https://registry.example",
+        "LC_ALL": "C",
+        "NODE_EXTRA_CA_CERTS": "/ca.pem",
+    }.items():
+        monkeypatch.setenv(name, value)
+    env = server_env(Settings(_env_file=None, gitlab_personal_access_token="glpat-x"))
+    for secret in ("AWS_SECRET_ACCESS_KEY", "GITHUB_TOKEN", "SOME_SERVICE_API_KEY", "NPM_TOKEN"):
+        assert secret not in env
+    for needed in ("PATH", "HTTPS_PROXY", "npm_config_registry", "LC_ALL", "NODE_EXTRA_CA_CERTS"):
+        assert needed in env
+
+
+def test_server_env_passthrough_names_extra_variables(monkeypatch):
+    monkeypatch.setenv("MY_REGISTRY_TOKEN", "t")
+    plain = Settings(_env_file=None, gitlab_personal_access_token="glpat-x")
+    assert "MY_REGISTRY_TOKEN" not in server_env(plain)
+    named = Settings(
+        _env_file=None,
+        gitlab_personal_access_token="glpat-x",
+        mcp_passthrough_env="my_registry_token",
+    )
+    assert server_env(named)["MY_REGISTRY_TOKEN"] == "t"

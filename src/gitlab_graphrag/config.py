@@ -20,6 +20,9 @@ class Settings(BaseSettings):
     mcp_command: str = "npx"
     mcp_args: str = "-y,@zereight/mcp-gitlab@3.1.2"
     mcp_startup_timeout_s: float = 60.0
+    # Extra environment variable names (comma separated) the MCP process may inherit. By default
+    # it gets only what npx needs (PATH, proxy and certificate settings, npm configuration).
+    mcp_passthrough_env: str = ""
 
     # Ingestion
     data_dir: str = "data"

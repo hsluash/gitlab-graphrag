@@ -372,6 +372,9 @@ def ask(
     typer.echo(render(answer))
 
 
+LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
+
+
 @app.command("serve")
 def serve(
     host: Annotated[str, typer.Option(help="Bind address.")] = "127.0.0.1",
@@ -383,6 +386,13 @@ def serve(
     from gitlab_graphrag.api import create_app
 
     settings = get_settings()
+    if host not in LOOPBACK_HOSTS:
+        typer.echo(
+            f"WARNING: binding to {host}. This API has no authentication or rate limiting: "
+            "anyone who can reach it can query the indexed repositories and spend your LLM "
+            "quota. Keep it on localhost, or put it behind an authenticating proxy.",
+            err=True,
+        )
     try:
         driver, pipeline = build_answer_pipeline(settings)
     except (ValueError, LLMError) as exc:

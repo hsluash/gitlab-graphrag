@@ -57,6 +57,7 @@ class Validation:
     cited: list[int]  # sorted, unique
     invalid: list[int]
     uncited_sentences: int
+    statements: int = 0  # sentences long enough to be a claim (the coverage denominator)
     order: list[int] = field(default_factory=list)  # first appearance in the text
 
 
@@ -75,9 +76,16 @@ def validate_citations(text: str, valid_numbers: set[int]) -> Validation:
         return "".join(f"[{n}]" for n in good)
 
     cleaned = _CITATION.sub(fix, text).strip()
-    sentences = [s for s in _SENTENCE.split(cleaned) if len(s.strip()) > 25]
+    # A claim is a sentence of some length; lead-ins ("The jobs are:") and headings are not.
+    sentences = [
+        s
+        for s in _SENTENCE.split(cleaned)
+        if len(s.strip()) > 25 and not s.strip().endswith(":") and not s.strip().startswith("#")
+    ]
     uncited = sum(1 for s in sentences if not _CITATION.search(s) and "[" not in s)
-    return Validation(cleaned, sorted(set(cited)), sorted(set(invalid)), uncited, order)
+    return Validation(
+        cleaned, sorted(set(cited)), sorted(set(invalid)), uncited, len(sentences), order
+    )
 
 
 def renumber(text: str, order: list[int]) -> tuple[str, dict[int, int]]:
@@ -108,12 +116,24 @@ class Answer:
     question: str
     text: str
     citations: list[Citation]
-    grounded: bool
+    # Citation VALIDITY: at least one citation, and every [n] refers to evidence that exists.
+    # It does not show that the cited evidence supports the statement, nor that every
+    # statement is cited; see uncited_statements for coverage.
+    citations_valid: bool
     retrieval: Retrieval
     cypher: str | None = None
     notes: list[str] = field(default_factory=list)
     evidence: EvidenceSet | None = None  # what the model was shown
     related: list[Citation] = field(default_factory=list)  # closest matches when not found
+    statements: int = 0  # claim-sized sentences in the answer
+    uncited_statements: int = 0  # of those, how many carry no citation
+
+    @property
+    def citation_coverage(self) -> float | None:
+        """Share of claim-sized sentences that carry a citation (None when there are none)."""
+        if not self.statements:
+            return None
+        return 1 - self.uncited_statements / self.statements
 
 
 RELATED_COUNT = 3
@@ -146,7 +166,7 @@ class AnswerPipeline:
             return Answer(question, NOT_FOUND_TEXT, [], False, retrieved, cypher, notes, evidence)
 
         started = time.perf_counter()
-        text, validation, grounded = self._generate(question, evidence, notes)
+        text, validation, valid = self._generate(question, evidence, notes)
         retrieved.timings_ms["answer"] = round((time.perf_counter() - started) * 1000)
         text, mapping = renumber(text, validation.order)
         by_number = evidence.by_number()
@@ -157,8 +177,19 @@ class AnswerPipeline:
         if text == NOT_FOUND_TEXT:
             linked = [e for e in evidence.items if e.url][:RELATED_COUNT]
             related = [Citation(i, e.title, e.url) for i, e in enumerate(linked, start=1)]
+        refused = text == NOT_FOUND_TEXT
         return Answer(
-            question, text, citations, grounded, retrieved, cypher, notes, evidence, related
+            question,
+            text,
+            citations,
+            valid,
+            retrieved,
+            cypher,
+            notes,
+            evidence,
+            related,
+            statements=0 if refused else validation.statements,
+            uncited_statements=0 if refused else validation.uncited_sentences,
         )
 
     def _generate(
@@ -189,8 +220,7 @@ class AnswerPipeline:
                 f"{build_prompt(question, evidence)}\n\nYour previous answer was rejected: "
                 f"{problem}. Answer again, citing only numbers in EVIDENCE."
             )
-        grounded = bool(validation.cited)
-        return validation.text, validation, grounded
+        return validation.text, validation, bool(validation.cited)
 
     @staticmethod
     def _extractive(evidence: EvidenceSet) -> str:
@@ -211,8 +241,15 @@ def render(answer: Answer) -> str:
         lines.append("Closest matches I found (not used to answer):")
         for c in answer.related:
             lines.append(f"- {c.title}\n    {c.url}")
-    if not answer.grounded and answer.text != NOT_FOUND_TEXT:
-        lines.append("\n(Not fully grounded: check the sources before relying on this.)")
+    if answer.text != NOT_FOUND_TEXT:
+        if not answer.citations_valid:
+            lines.append("\n(No valid citations: check the sources before relying on this.)")
+        elif answer.uncited_statements:
+            n = answer.uncited_statements
+            lines.append(
+                f"\n({n} statement{'s' if n != 1 else ''} without a citation: "
+                "check against the sources.)"
+            )
     return "\n".join(lines)
 
 

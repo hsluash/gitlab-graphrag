@@ -106,8 +106,13 @@ LANGUAGE_BY_NAME = {
 _SECRET_CONTENT = [
     re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
     re.compile(r"glpat-[A-Za-z0-9_\-]{20,}"),
-    re.compile(r"ghp_[A-Za-z0-9]{36}"),
+    re.compile(r"gh[pousr]_[A-Za-z0-9]{36}"),
+    re.compile(r"github_pat_[A-Za-z0-9_]{22,}"),
     re.compile(r"AKIA[0-9A-Z]{16}"),
+    re.compile(r"AIza[0-9A-Za-z_\-]{35}"),
+    re.compile(r"xox[abprs]-[A-Za-z0-9-]{10,}"),
+    re.compile(r"[sr]k_live_[0-9A-Za-z]{24,}"),
+    re.compile(r"\bsk-[A-Za-z0-9_\-]{32,}"),
 ]
 
 
@@ -155,7 +160,12 @@ def classify(path: str) -> Decision:
 
 
 def contains_secret(text: str) -> bool:
-    """True if the text looks like it embeds a private key or an access token."""
+    """True if the text matches a known private-key or access-token format.
+
+    This is a best-effort screen for the most common, high-precision formats. It is not a
+    secret scanner: passwords, connection strings and unusual tokens will not be caught, so
+    private repositories need a real scanner (and a review) before they are ingested.
+    """
     return any(pattern.search(text) for pattern in _SECRET_CONTENT)
 
 
