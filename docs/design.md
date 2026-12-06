@@ -139,7 +139,13 @@ What the real MCP server and real projects taught us:
 2. **Cypher filter.** The intent compiles to a fixed-template, fully parameterised
    `MATCH (c:Chunk) WHERE ...` returning candidate chunk keys. All queries run through
    `GraphReader` in a READ session. If the filter matches nothing, the pipeline says so and
-   searches unscoped rather than answering from nothing.
+   searches unscoped rather than answering from nothing. Names the user spelled out (project,
+   symbol, job, stage) are hard conditions. Language, chunk kind, path fragment and `ci_only`
+   are soft: the parser tends to infer them from the topic ("pages" -> CI), and the first
+   evaluation showed that using them as hard conditions dropped Hit@8 from 94% to 75%. The
+   pipeline therefore searches the hard scope and, separately, the soft scope, and fuses the
+   two rankings with RRF, so a matching chunk is boosted and a wrong guess cannot hide the
+   answer.
 3. **Hybrid search.** BM25 over the fulltext index and vector similarity, fused with
    Reciprocal Rank Fusion (k=60), which needs no score calibration. With a candidate set the
    vector side is an exact cosine scan over those candidates; without one it uses the ANN
@@ -147,7 +153,10 @@ What the real MCP server and real projects taught us:
    which can miss in-scope hits when a scope is very selective in a large graph. At this
    data size that does not matter; it is a known limit.
 4. **Rerank.** A cross-encoder (`Xenova/ms-marco-MiniLM-L-6-v2` through fastembed) re-scores
-   the top 30 or 4k fused candidates. Behind `RERANK_ENABLED` / `--no-rerank` for ablation.
+   the top 30 or 4k fused candidates. Its order is fused (RRF) with the incoming order rather
+   than replacing it: the first evaluation showed that replacing it lowered Hit@8 (94% to 88%),
+   because the model is trained on prose, not code. Behind `RERANK_ENABLED` / `--no-rerank`
+   for ablation; whether it stays on by default is decided by the evaluation.
 5. **Traversal.** Each hit maps to its owner (Symbol, Job, else File); one hop along the
    intent's whitelisted relationships, at most 10 neighbours per owner.
 6. **Post-filter.** Property conditions are applied to hits (through the chunk or its owner)

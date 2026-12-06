@@ -85,11 +85,12 @@ def test_full_pipeline_scopes_searches_reranks_and_numbers_hits():
     result = pipeline(reply, reader, ReverseReranker()).run("what ci jobs exist?", k=5)
 
     assert result.intent.projects == ["g/p"] and result.candidate_count == 2
-    # BM25 and vector disagree, so RRF ties (c1 first by key); the reranker then puts c2 first
-    assert [h.chunk["key"] for h in result.hits] == ["c2", "c1"]
+    # BM25 and vector disagree, so RRF ties (c1 first by key); the reranker's reversal ties
+    # again once fused with that order, so the fused order stands
+    assert [h.chunk["key"] for h in result.hits] == ["c1", "c2"]
     assert [h.n for h in result.hits] == [1, 2]
     assert all(h.url.startswith("https://gitlab.com/g/p/-/blob/") for h in result.hits)
-    assert set(result.timings_ms) == {"intent", "filter", "search", "rerank", "traverse"}
+    assert set(result.timings_ms) == {"intent", "search", "rerank", "traverse"}
     # the filter query received the scope as parameters
     filter_params = next(p for q, p in reader.calls if "RETURN c.key AS key LIMIT" in q)
     assert filter_params["projects"] == ["g/p"]
@@ -186,3 +187,22 @@ def test_overlapping_hits_collapse_to_the_best_ranked():
     assert overlap_ratio(a.chunk, b.chunk) == 1.0
     assert overlap_ratio(a.chunk, d.chunk) == 0.0
     assert drop_overlapping([a, b, c, d]) == [a, c, d]
+
+
+def test_soft_attributes_boost_but_never_exclude():
+    # The parser guessed chunk_kinds; only c2 satisfies it, yet c1 must still be returned.
+    routes_ = [("c.kind IN $kinds", [{"key": "c2"}])] + routes()
+    reader = FakeReader(routes_)
+    reply = json.dumps({"search_query": "x", "projects": ["g/p"], "chunk_kinds": ["ci_job"]})
+    result = pipeline(reply, reader).run("q")
+    assert {h.chunk["key"] for h in result.hits} == {"c1", "c2"}
+    assert result.candidate_count == 1
+    scopes = [p["allowed"] for q, p in reader.calls if "fulltext.queryNodes" in q]
+    assert ["c2"] in scopes and ["c1", "c2"] in scopes  # one search per scope
+
+
+def test_hard_names_alone_run_a_single_scoped_search():
+    reader = FakeReader(routes())
+    pipeline(json.dumps({"search_query": "x", "projects": ["g/p"]}), reader).run("q")
+    scopes = {tuple(p["allowed"]) for q, p in reader.calls if "fulltext.queryNodes" in q}
+    assert scopes == {("c1", "c2")}
