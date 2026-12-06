@@ -49,7 +49,9 @@ a reviewer can open every citation link, and no private code is stored in Neo4j 
 LLM.
 
 To cover everything your token can see, run `graphrag ingest --membership` (still public
-projects only), and add `--include-private` to include private ones on purpose.
+projects only), and add `--include-private` to include private ones on purpose. With the
+author's token, `--membership` found one project, a private one, which was skipped by default,
+so the four public projects above are the demonstration corpus.
 
 What is ingested, per project (all defaults can be changed in `.env`): at most 200 files of at
 most 200 KB each, CI files, READMEs and source first; text-like files only. Skipped, and
@@ -247,8 +249,9 @@ This is a local demonstration, not a production service.
   over-fetches (300, doubling up to 2400) and filters. In a much larger graph a very selective
   scope could still miss hits.
 - **Evaluation limits.** 16 questions written while building the system; the soft-filter fix
-  was a response to this same set. A held-out set (`eval/heldout.yaml`, run once, no tuning
-  afterwards) is the way to check generalisation; see `docs/design.md`.
+  was a response to this same set. A held-out set of 14 further questions (`eval/heldout.yaml`),
+  written from the file list alone, is run once and reported without tuning; see
+  `docs/design.md`. Its results, once run, are in `eval/results-heldout.md`.
 - **Free-tier realities.** Gemini's free tier is rate limited and a question takes seconds.
   AuraDB Free pauses idle instances.
 
