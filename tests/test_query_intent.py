@@ -106,3 +106,9 @@ def test_hard_only_filter_leaves_out_the_guessable_attributes():
     hard = compile_filter(named, hard_only=True)
     assert hard and hard.params == {"projects": ["g/p"]}
     assert "language" not in hard.cypher and "is_ci" not in hard.cypher
+
+
+def test_the_prompt_says_a_topic_word_is_not_a_language_filter():
+    from gitlab_graphrag.query.intent import SYSTEM_PROMPT
+
+    assert "Python runtime version" in SYSTEM_PROMPT and "not a language filter" in SYSTEM_PROMPT
