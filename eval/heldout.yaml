@@ -1,0 +1,100 @@
+# Held-out evaluation questions: a second set, separate from eval/questions.yaml.
+#
+# Protocol: written from the list of file paths in the graph only, before the system was run on
+# them. Run once, report whatever comes out, and do not change the pipeline, the prompts or
+# these labels afterwards; if anything is changed in response to these results, this stops being
+# a held-out set. Run with:
+#     graphrag eval --check-labels --questions eval/heldout.yaml
+#     graphrag eval --questions eval/heldout.yaml --out eval/results-heldout.md
+#
+# Limits: labels come from file names, not from reading every file, so a hit means the right
+# file was retrieved, not that its text was graded. There are no structural (graph-shape)
+# questions here, because their answers cannot be labelled from paths alone.
+questions:
+  - id: image-scan
+    type: code
+    question: Which job scans container images for vulnerabilities?
+    expect:
+      - {project: gitlab-ci-python-library, path: gcip/addons/container/jobs/trivy.py}
+
+  - id: daemonless-build
+    type: code
+    question: How does the library build a container image without a Docker daemon?
+    expect:
+      - {project: gitlab-ci-python-library, path: gcip/addons/container/jobs/kaniko.py}
+      - {project: gitlab-ci-python-library, path: gcip/addons/container/sequences/build.py}
+
+  - id: copy-image
+    type: code
+    question: How can a pipeline copy a container image from one registry to another?
+    expect:
+      - {project: gitlab-ci-python-library, path: gcip/addons/container/jobs/crane.py}
+      - {project: gitlab-ci-python-library, path: gcip/addons/container/sequences/copy.py}
+
+  - id: cdk-deploy
+    type: code
+    question: Which jobs deploy an AWS CDK application?
+    expect:
+      - {project: gitlab-ci-python-library, path: gcip/addons/aws/jobs/cdk.py}
+      - {project: gitlab-ci-python-library, path: gcip/addons/aws/sequences/cdk.py}
+
+  - id: cloudformation-wait
+    type: code
+    question: How does the library wait until a CloudFormation stack is ready?
+    expect:
+      - {project: gitlab-ci-python-library, path: wait_for_cloudformation_stack_ready.py}
+
+  - id: mail-notification
+    type: code
+    question: How do I send an email notification from a pipeline job?
+    expect:
+      - {project: gitlab-ci-python-library, path: gcip/addons/notification/jobs/mail.py}
+
+  - id: git-jobs
+    type: code
+    question: Which module provides jobs for working with Git inside a pipeline?
+    expect:
+      - {project: gitlab-ci-python-library, path: gcip/addons/git/jobs/git.py}
+
+  - id: docs-workflow
+    type: ci
+    question: Which GitHub workflow builds the library's documentation?
+    expect:
+      - {project: gitlab-ci-python-library, path: .github/workflows/documentation.yml}
+
+  - id: vault-secrets
+    type: lookup
+    question: How does the Python template read secrets from Vault?
+    expect:
+      - {project: to-be-continuous/python, path: templates/gitlab-ci-python-vault.yml}
+
+  - id: gcp-deploy
+    type: lookup
+    question: How does the Python template authenticate to Google Cloud?
+    expect:
+      - {project: to-be-continuous/python, path: templates/gitlab-ci-python-gcp.yml}
+
+  - id: pypi-publish
+    type: lookup
+    question: How does the Python template publish packages to PyPI?
+    expect:
+      - {project: to-be-continuous/python, path: templates/gitlab-ci-python-pypi.yml}
+
+  - id: dependency-updates
+    type: lookup
+    question: How is automated dependency updating configured for the Python template?
+    expect:
+      - {project: to-be-continuous/python, path: renovate.json}
+
+  - id: python-runtime
+    type: lookup
+    question: Which Python runtime version does the getting-started app target?
+    expect:
+      - {project: python-getting-started, path: runtime.txt}
+
+  - id: sample-routes
+    type: code
+    question: Which routes does the web app in the python-gitlab-ci-yml test project define?
+    expect:
+      - {project: python-gitlab-ci-yml-test-project, path: app.py}
+      - {project: python-gitlab-ci-yml-test-project, path: test/test_endpoints.py}

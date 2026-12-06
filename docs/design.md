@@ -226,18 +226,21 @@ to `eval/results.md` with a per-question rank table so a regression can be trace
 ## Held-out evaluation
 
 The 16 questions in `eval/questions.yaml` were written while the system was being built, and
-the soft-filter change was a response to results on them, so they are a development set. To
-check generalisation, write a second set (`eval/heldout.yaml`) **before** looking at any result
-on it, from the files in the graph rather than from what the system already answers well, and
-run it once:
+the soft-filter change was a response to results on them, so they are a development set.
+`eval/heldout.yaml` holds 14 further questions across the same four repositories. They were
+written from the list of file paths in the graph alone, before the system was run on them, and
+no pipeline, prompt or label change is allowed after seeing their results:
 
 ```bash
 graphrag eval --check-labels --questions eval/heldout.yaml
 graphrag eval --questions eval/heldout.yaml --out eval/results-heldout.md
 ```
 
-Report whatever comes out. Changing the pipeline after seeing held-out results turns it back
-into a development set.
+Limits: labels come from file names, so a hit means the right file was retrieved, not that
+its text was graded; there are no structural (graph-shape) questions, because their answers
+cannot be labelled from paths; and two expected files (`app.py` and `container/sequences/build.py`)
+also appear in the development set. The author of the questions also built the system, so this
+is a check against tuning to specific questions, not an independent benchmark.
 
 ## Production gaps
 
