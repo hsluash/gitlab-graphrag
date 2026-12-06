@@ -112,3 +112,42 @@ def test_read_projects_file_ignores_comments_and_blanks(tmp_path):
     f = tmp_path / "projects.txt"
     f.write_text("# header\n\ngrp/a\n  grp/b  # trailing\n", encoding="utf-8")
     assert read_projects_file(f) == ["grp/a", "grp/b"]
+
+
+def cache_bytes(tmp_path):
+    return b"".join(f.read_bytes() for f in (tmp_path / "cache").rglob("*") if f.is_file())
+
+
+def test_content_that_looks_like_a_credential_is_never_written_to_the_cache(tmp_path):
+    fake = FakeGitLab({"keys.txt": "-----BEGIN RSA PRIVATE KEY-----\nabc\n", "a.py": "x = 1\n"})
+    stats, _ = run_ingest(fake, tmp_path)
+    assert stats.skipped["contains-secret"] == 1
+    assert b"PRIVATE KEY" not in cache_bytes(tmp_path)
+    assert b"x = 1" in cache_bytes(tmp_path)  # ordinary files are still cached
+
+
+def test_a_refused_file_is_not_downloaded_again(tmp_path):
+    fake = FakeGitLab({"keys.txt": "-----BEGIN RSA PRIVATE KEY-----\nabc\n"})
+    run_ingest(fake, tmp_path)
+    reads = fake.count("get_file_contents")
+    second, _ = run_ingest(fake, tmp_path)
+    assert fake.count("get_file_contents") == reads
+    assert second.skipped["contains-secret"] == 1 and second.downloaded == 0
+
+
+def test_a_credential_cached_by_an_older_version_is_purged_on_the_next_run(tmp_path):
+    from gitlab_graphrag.ingest.cache import BlobCache
+    from gitlab_graphrag.ingest.models import FileContent
+
+    from fakes import blob_sha
+
+    text = "-----BEGIN RSA PRIVATE KEY-----\nabc\n"
+    fake = FakeGitLab({"keys.txt": text})
+    BlobCache(tmp_path / "cache").put(
+        FileContent(path="keys.txt", blob_id=blob_sha(text), size=len(text), content=text)
+    )
+    assert b"PRIVATE KEY" in cache_bytes(tmp_path)  # the leftover from before the fix
+
+    stats, _ = run_ingest(fake, tmp_path)
+    assert stats.skipped["contains-secret"] == 1
+    assert b"PRIVATE KEY" not in cache_bytes(tmp_path)

@@ -14,7 +14,8 @@ class QuestionResult:
     latency_ms: int
     evidence_hit: bool | None = None  # any evidence item (incl. graph nodes and rows) matched
     cited_hit: bool | None = None  # an answer citation matched
-    grounded: bool | None = None
+    citations_valid: bool | None = None
+    coverage: float | None = None  # share of claim-sized sentences with a citation
     refused: bool | None = None
     note: str = ""
 
@@ -31,7 +32,9 @@ class Summary:
     by_type: dict[str, float] = field(default_factory=dict)  # hit@k per question type
     evidence_hit: float | None = None
     cited_hit: float | None = None
-    grounded: float | None = None
+    citations_valid: float | None = None
+    fully_cited: float | None = None  # answers in which every claim-sized sentence is cited
+    mean_coverage: float | None = None
     refused: float | None = None
 
 
@@ -62,7 +65,13 @@ def summarise(variant: str, results: list[QuestionResult], k: int) -> Summary:
         by_type=by_type,
         evidence_hit=_rate([r.evidence_hit for r in results]),
         cited_hit=_rate([r.cited_hit for r in results]),
-        grounded=_rate([r.grounded for r in results]),
+        citations_valid=_rate([r.citations_valid for r in results]),
+        fully_cited=_rate([r.coverage == 1.0 for r in results if r.coverage is not None]),
+        mean_coverage=(
+            mean(r.coverage for r in results if r.coverage is not None)
+            if any(r.coverage is not None for r in results)
+            else None
+        ),
         refused=_rate([r.refused for r in results]),
     )
 
@@ -104,7 +113,9 @@ def answer_table(summary: Summary) -> str:
             "|---|---|",
             f"| Evidence contains an expected file | {pct(summary.evidence_hit)} |",
             f"| An answer citation points at an expected file | {pct(summary.cited_hit)} |",
-            f"| Answer is grounded (valid citations) | {pct(summary.grounded)} |",
+            f"| Citations valid (every [n] points at evidence) | {pct(summary.citations_valid)} |",
+            f"| Every claim-sized sentence cited | {pct(summary.fully_cited)} |",
+            f"| Mean citation coverage | {pct(summary.mean_coverage)} |",
             f"| Answer refused (not found) | {pct(summary.refused)} |",
         ]
     )

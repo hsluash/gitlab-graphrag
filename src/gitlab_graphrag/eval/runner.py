@@ -101,7 +101,8 @@ class EvalRunner:
                 _ms(started),
                 evidence_hit=any(q.hit(None, None, u) for u in evidence),
                 cited_hit=any(q.hit(None, None, c.url or "") for c in answer.citations),
-                grounded=answer.grounded,
+                citations_valid=answer.citations_valid,
+                coverage=answer.citation_coverage,
                 refused=answer.text == NOT_FOUND_TEXT,
                 note="; ".join(answer.notes)[:200],
             )

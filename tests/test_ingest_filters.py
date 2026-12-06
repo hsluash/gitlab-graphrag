@@ -74,3 +74,17 @@ def test_blob_url_builds_permalinks():
     assert blob_url(base + "/", "abc", "a.py", 3) == f"{base}/-/blob/abc/a.py#L3"
     assert blob_url(base, "abc", "a.py", 3, 9) == f"{base}/-/blob/abc/a.py#L3-9"
     assert blob_url(base, "abc", "a.py", 4, 4).endswith("#L4")
+
+
+def test_more_common_token_formats_are_caught_and_ordinary_text_is_not():
+    for token in (
+        "AIza" + "a" * 35,
+        "xoxb-" + "1" * 12,
+        "github_pat_" + "a" * 30,
+        "ghs_" + "a" * 36,
+        "sk_live_" + "a" * 24,
+        "sk-" + "a" * 40,
+    ):
+        assert contains_secret(f"key = {token}"), token
+    assert not contains_secret("see the task-queue docs and risk-assessment notes")
+    assert not contains_secret("password: ${DB_PASSWORD}")  # a reference, not a value
