@@ -35,6 +35,7 @@ def chunk(key, kind="ci_job", job_name="build"):
 
 def routes(allowed=("c1", "c2")):
     return [
+        ("r.web_url AS web", [{"web": "https://gitlab.com/g/p", "sha": "a" * 40}]),
         ("RETURN c.key AS key LIMIT", [{"key": k} for k in allowed]),
         ("fulltext.queryNodes", [{"key": "c1", "score": 3.0}, {"key": "c2", "score": 1.0}]),
         ("vector.similarity.cosine", [{"key": "c2", "score": 0.9}, {"key": "c1", "score": 0.5}]),
@@ -221,3 +222,28 @@ def test_inferred_attributes_are_trusted_only_for_structural_questions():
     )
     assert soft_weight(Intent(search_query="x", question_type="lookup")) == SOFT_WEIGHT_LOOKUP
     assert SOFT_WEIGHT_LOOKUP < SOFT_WEIGHT_STRUCTURAL
+
+
+def test_the_pipeline_passes_the_soft_weight_for_the_question_type():
+    """The weight must reach the search, not only exist: a lookup's inferred attributes get a
+    small weight, a structural question's get full weight."""
+    from gitlab_graphrag.query.pipeline import SOFT_WEIGHT_LOOKUP, SOFT_WEIGHT_STRUCTURAL
+
+    for question_type, expected in (
+        ("lookup", SOFT_WEIGHT_LOOKUP),
+        ("structural", SOFT_WEIGHT_STRUCTURAL),
+    ):
+        reply = json.dumps(
+            {"search_query": "x", "question_type": question_type, "chunk_kinds": ["ci_job"]}
+        )
+        p = pipeline(reply, FakeReader([("c.kind IN $kinds", [{"key": "c2"}])] + routes()))
+        seen = []
+        original = p.search.search_scoped
+
+        def spy(*args, original=original, seen=seen, **kwargs):
+            seen.append(kwargs.get("soft_weight"))
+            return original(*args, **kwargs)
+
+        p.search.search_scoped = spy
+        p.run("q")
+        assert seen == [expected], question_type
