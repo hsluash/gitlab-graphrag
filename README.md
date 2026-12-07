@@ -1,5 +1,9 @@
 # gitlab-graphrag
 
+[![CI](https://github.com/hsluash/gitlab-graphrag/actions/workflows/ci.yml/badge.svg)](https://github.com/hsluash/gitlab-graphrag/actions/workflows/ci.yml)
+![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12-blue)
+![License](https://img.shields.io/badge/license-MIT-green)
+
 A knowledge graph and GraphRAG assistant over GitLab repositories. It reads code and CI
 configuration through an MCP server using a personal access token, stores them in Neo4j, and
 answers natural-language questions with citations that link to the exact file and lines.
