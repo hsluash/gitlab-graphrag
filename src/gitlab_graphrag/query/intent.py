@@ -147,7 +147,36 @@ def parse_intent(question: str, llm: LLM, catalog: Catalog) -> Intent:
     except (LLMError, ValidationError) as exc:
         log.warning("intent parsing failed: %s", exc)
         return fallback_intent(question, type(exc).__name__)
-    return ground_intent(intent, catalog)
+    return keep_named(ground_intent(intent, catalog), question)
+
+
+def keep_named(intent: Intent, question: str) -> Intent:
+    """Keep symbol, job and stage names only if the question actually contains them.
+
+    These names become hard filters, so a name the model guessed ("the deploy job" when no
+    such name was written) must not exclude results. A name the user wrote stays hard: if it
+    matches nothing, the pipeline says so instead of searching elsewhere.
+    """
+    text = question.lower()
+    notes = list(intent.notes)
+
+    def written(values: list[str], what: str) -> list[str]:
+        kept = []
+        for value in values:
+            if value.strip() and value.strip().lower() in text:
+                kept.append(value)
+            else:
+                notes.append(f"{what} '{value}' is not in the question; not used as a filter")
+        return kept
+
+    return intent.model_copy(
+        update={
+            "symbol_names": written(intent.symbol_names, "symbol name"),
+            "job_names": written(intent.job_names, "job name"),
+            "stages": written(intent.stages, "stage"),
+            "notes": notes,
+        }
+    )
 
 
 def _coerce(raw: dict, question: str) -> dict:

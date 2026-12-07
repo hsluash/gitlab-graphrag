@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import difflib
 import time
 from dataclasses import dataclass, field
 
@@ -60,10 +61,19 @@ class Retrieval:
     subgraph: Subgraph = field(default_factory=Subgraph)
     notes: list[str] = field(default_factory=list)
     timings_ms: dict[str, int] = field(default_factory=dict)
+    # Shown to the user and to the answer model: conditions that were not met.
+    warnings: list[str] = field(default_factory=list)
+    # True when conditions the user wrote matched nothing, so nothing was searched.
+    scope_empty: bool = False
 
 
 SOFT_WEIGHT_STRUCTURAL = 1.0  # "which jobs ...": kind and CI guesses are usually right
 SOFT_WEIGHT_LOOKUP = 0.05  # a nudge: inferred attributes must not outrank the best broad hits
+
+
+def describe_filter(flt) -> str:  # noqa: ANN001 - PropertyFilter
+    verb = {"eq": "is", "contains": "contains", "not_eq": "is not"}[flt.op]
+    return f"{flt.property} {verb} '{flt.value}'"
 
 
 def soft_weight(intent: Intent) -> float:
@@ -93,12 +103,30 @@ class RetrievalPipeline:
         return self._catalog
 
     def find_candidates(
-        self, intent: Intent, pool: int, notes: list[str]
+        self,
+        intent: Intent,
+        pool: int,
+        notes: list[str],
+        warnings: list[str] | None = None,
     ) -> tuple[list[Candidate], CompiledFilter | None, int | None]:
-        """Cypher filter + hybrid search. Returns candidates, the full filter and its size."""
+        """Cypher filter + hybrid search. Returns candidates, the full filter and its size.
+
+        Conditions the user wrote (projects, symbol, job and stage names) are never relaxed:
+        if together they match nothing, no candidates are returned and `warnings` says which
+        conditions failed. Inferred attributes only boost and fall back as before.
+        """
         hard = compile_filter(intent, hard_only=True)
         compiled = compile_filter(intent)
-        allowed_hard = self._allowed(hard, "the structural filter", notes)
+        if hard is not None:
+            allowed_hard = [r["key"] for r in self.reader.run(hard.cypher, **hard.params)]
+            if not allowed_hard:
+                message = self.unmet_message(intent)
+                notes.append("the conditions written in the question matched nothing")
+                if warnings is not None:
+                    warnings.append(message)
+                return [], compiled, 0
+        else:
+            allowed_hard = None
         allowed_soft = None
         if compiled is not None and has_soft_scope(intent):
             allowed_soft = self._allowed(compiled, "the language/kind/path/CI scope", notes)
@@ -107,6 +135,47 @@ class RetrievalPipeline:
         )
         scope = allowed_soft if allowed_soft is not None else allowed_hard
         return candidates, compiled, (len(scope) if scope is not None else None)
+
+    def unmet_message(self, intent: Intent) -> str:
+        """Say which written conditions matched nothing, with the closest real names."""
+        parts = []
+        if intent.projects:
+            parts.append("project " + ", ".join(intent.projects))
+        if intent.symbol_names:
+            parts.append("symbol " + ", ".join(f"'{n}'" for n in intent.symbol_names))
+        if intent.job_names:
+            parts.append("job " + ", ".join(f"'{n}'" for n in intent.job_names))
+        if intent.stages:
+            parts.append("stage " + ", ".join(f"'{n}'" for n in intent.stages))
+        message = "Nothing in the graph matches all of: " + "; ".join(parts) + "."
+        closest = self._closest_names(intent)
+        if closest:
+            message += " Closest names: " + ", ".join(closest) + "."
+        return message
+
+    def _closest_names(self, intent: Intent, limit: int = 5) -> list[str]:
+        wanted = [(n, "Job") for n in intent.job_names] + [
+            (n, "Symbol") for n in intent.symbol_names
+        ]
+        found: list[str] = []
+        for label in sorted({label for _, label in wanted}):
+            names = [
+                r["name"]
+                for r in self.reader.run(
+                    f"MATCH (n:{label}) WHERE size($projects) = 0 OR n.project IN $projects "
+                    "RETURN DISTINCT n.name AS name",
+                    projects=intent.projects,
+                )
+                if r.get("name")
+            ]
+            by_lower = {n.lower(): n for n in names}
+            for name, _ in (w for w in wanted if w[1] == label):
+                for match in difflib.get_close_matches(
+                    name.lower(), list(by_lower), n=3, cutoff=0.5
+                ):
+                    if by_lower[match] not in found:
+                        found.append(by_lower[match])
+        return found[:limit]
 
     def _allowed(
         self, compiled: CompiledFilter | None, what: str, notes: list[str]
@@ -136,8 +205,20 @@ class RetrievalPipeline:
 
         t = time.perf_counter()
         pool = max(k * 4, 30)
-        candidates, compiled, candidate_count = self.find_candidates(intent, pool, notes)
+        warnings: list[str] = []
+        candidates, compiled, candidate_count = self.find_candidates(intent, pool, notes, warnings)
         timed("search", t)
+        if candidate_count == 0:
+            return Retrieval(
+                question=question,
+                intent=intent,
+                compiled=compiled,
+                candidate_count=0,
+                notes=notes,
+                timings_ms=timings,
+                warnings=warnings,
+                scope_empty=True,
+            )
 
         t = time.perf_counter()
         chunks = fetch_chunks(self.reader, [c.key for c in candidates])
@@ -152,7 +233,9 @@ class RetrievalPipeline:
         graph = expand(self.reader, [c.key for c, _ in ranked], intent.expand)
         timed("traverse", t)
 
-        hits = drop_overlapping(self._post_filter(ranked, chunks, graph, intent, notes))[:k]
+        hits = drop_overlapping(self._post_filter(ranked, chunks, graph, intent, notes, warnings))[
+            :k
+        ]
         keep_owners = {
             graph.owner_of[h.chunk["key"]] for h in hits if h.chunk["key"] in graph.owner_of
         }
@@ -173,6 +256,7 @@ class RetrievalPipeline:
             subgraph=graph,
             notes=notes,
             timings_ms=timings,
+            warnings=warnings,
         )
 
     def _post_filter(
@@ -182,6 +266,7 @@ class RetrievalPipeline:
         graph: Subgraph,
         intent: Intent,
         notes: list[str],
+        warnings: list[str],
     ) -> list[Hit]:
         def make(c: Candidate, score: float) -> Hit:
             shown = score if getattr(self.reranker, "meaningful", True) else None
@@ -200,6 +285,12 @@ class RetrievalPipeline:
             )
         ]
         if not kept:
-            notes.append("no hit satisfied the property filters; showing unfiltered results")
+            # Say so instead of presenting unrelated hits as if they met the conditions.
+            conditions = "; ".join(describe_filter(f) for f in intent.post_filters)
+            notes.append("no hit satisfied the property filters; showing closest matches")
+            warnings.append(
+                f"No result met all the requested conditions ({conditions}). The results "
+                "below are the closest matches and do not meet them."
+            )
             return everything
         return kept

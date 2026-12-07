@@ -149,9 +149,14 @@ What the real MCP server and real projects taught us:
    The model never writes Cypher at this stage. If it fails, the pipeline runs a plain search.
 2. **Cypher filter.** The intent compiles to a fixed-template, fully parameterised
    `MATCH (c:Chunk) WHERE ...` returning candidate chunk keys. All queries run through
-   `GraphReader` in a READ session. If the filter matches nothing, the pipeline says so and
-   searches unscoped rather than answering from nothing. Names the user spelled out (project,
-   symbol, job, stage) are hard conditions. Language, chunk kind, path fragment and `ci_only`
+   `GraphReader` in a READ session. Names the user spelled out (project, symbol, job, stage)
+   are hard conditions and are never relaxed. A symbol, job or stage name counts as spelled
+   out only if it appears in the question; one the parser guessed is dropped and noted, so it
+   cannot exclude results. If the hard conditions together match nothing, nothing is searched:
+   the answer says which conditions matched nothing and lists the closest real job or symbol
+   names, rather than searching other projects and presenting the result as an answer to the
+   question. (Before this change the pipeline searched the whole graph in that case, with only
+   a debug note.) Language, chunk kind, path fragment and `ci_only`
    are soft: the parser tends to infer them from the topic ("pages" -> CI), and the first
    evaluation showed that using them as hard conditions dropped Hit@8 from 94% to 75%. The
    pipeline therefore searches the hard scope and, separately, the soft scope, and fuses the
@@ -180,7 +185,9 @@ What the real MCP server and real projects taught us:
    intent's whitelisted relationships, at most 10 neighbours per owner.
 6. **Post-filter.** Property conditions are applied to hits (through the chunk or its owner)
    and to neighbours. A filter on a property a hit cannot have (for example `stage` on a Python
-   chunk) excludes it. If nothing survives, the unfiltered hits are returned and the note says so.
+   chunk) excludes it. If nothing survives, the hits are still shown as closest matches, and a
+   warning naming the unmet conditions goes to the user and to the answer model, which is told
+   not to present them as meeting the question.
 
 
 ## Answering

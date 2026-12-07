@@ -242,3 +242,42 @@ def test_coverage_is_reported_and_an_uncited_statement_is_flagged():
 def test_a_fully_cited_answer_has_full_coverage_and_no_warning():
     result = make_pipeline(llm_with("The build job runs make for every commit [1].")).ask("q")
     assert result.citation_coverage == 1.0 and "without a citation" not in render(result)
+
+
+def test_unmet_written_conditions_give_a_clear_refusal_without_an_llm_answer():
+    calls = []
+
+    def responder(system, user, json_mode):
+        if json_mode:
+            return json.dumps({"search_query": "x", "projects": ["g/p"], "job_names": ["deploy"]})
+        calls.append(user)
+        return "should not be used"
+
+    pipe = make_pipeline(
+        FakeLLM(responder=responder), extra_routes=[("RETURN c.key AS key LIMIT", [])]
+    )
+    result = pipe.ask("what does the deploy job in g/p do?")
+    assert result.refused and not calls
+    assert result.text.startswith("No results matched all the conditions in the question.")
+    assert "job 'deploy'" in result.text
+    assert "No valid citations" not in render(result)
+
+
+def test_unmet_property_conditions_reach_the_model_and_the_user():
+    seen = {}
+
+    def responder(system, user, json_mode):
+        if json_mode:
+            return json.dumps(
+                {
+                    "search_query": "jobs",
+                    "post_filters": [{"property": "stage", "op": "eq", "value": "deploy"}],
+                }
+            )
+        seen["prompt"] = user
+        return "No job runs in the deploy stage; the closest are build [1] and test [2]."
+
+    result = make_pipeline(FakeLLM(responder=responder)).ask("jobs in the deploy stage")
+    assert "NOTE: No result met all the requested conditions" in seen["prompt"]
+    assert not result.refused and result.warnings
+    assert "Note: No result met all the requested conditions" in render(result)

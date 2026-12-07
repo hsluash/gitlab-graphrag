@@ -127,6 +127,12 @@ class Answer:
     related: list[Citation] = field(default_factory=list)  # closest matches when not found
     statements: int = 0  # claim-sized sentences in the answer
     uncited_statements: int = 0  # of those, how many carry no citation
+    refused: bool = False  # no answer was given (nothing relevant, or nothing met the conditions)
+
+    @property
+    def warnings(self) -> list[str]:
+        """Conditions the retrieval could not meet; shown to the user with the answer."""
+        return self.retrieval.warnings
 
     @property
     def citation_coverage(self) -> float | None:
@@ -163,7 +169,15 @@ class AnswerPipeline:
 
         evidence = build_evidence(retrieved, rows)
         if not evidence.items:
-            return Answer(question, NOT_FOUND_TEXT, [], False, retrieved, cypher, notes, evidence)
+            text = (
+                "No results matched all the conditions in the question. "
+                + " ".join(retrieved.warnings)
+                if retrieved.scope_empty
+                else NOT_FOUND_TEXT
+            )
+            return Answer(
+                question, text, [], False, retrieved, cypher, notes, evidence, refused=True
+            )
 
         started = time.perf_counter()
         text, validation, valid = self._generate(question, evidence, notes)
@@ -190,6 +204,7 @@ class AnswerPipeline:
             related,
             statements=0 if refused else validation.statements,
             uncited_statements=0 if refused else validation.uncited_sentences,
+            refused=refused,
         )
 
     def _generate(
@@ -233,6 +248,10 @@ class AnswerPipeline:
 
 def render(answer: Answer) -> str:
     lines = [answer.text.strip(), ""]
+    shown = [w for w in answer.warnings if w not in answer.text]
+    if shown:
+        lines.extend(f"Note: {w}" for w in shown)
+        lines.append("")
     if answer.citations:
         lines.append("Sources:")
         for c in answer.citations:
@@ -241,7 +260,7 @@ def render(answer: Answer) -> str:
         lines.append("Closest matches I found (not used to answer):")
         for c in answer.related:
             lines.append(f"- {c.title}\n    {c.url}")
-    if answer.text != NOT_FOUND_TEXT:
+    if not answer.refused:
         if not answer.citations_valid:
             lines.append("\n(No valid citations: check the sources before relying on this.)")
         elif answer.uncited_statements:

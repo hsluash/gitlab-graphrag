@@ -37,6 +37,7 @@ class AskResponse(BaseModel):
     citations_valid: bool  # every [n] points at real evidence; not proof of support
     citation_coverage: float | None = None  # share of claim-sized sentences with a citation
     related: list[CitationOut] = []
+    warnings: list[str] = []  # conditions in the question that the results do not meet
     cypher: str | None = None
     notes: list[str] = []
     intent: dict | None = None
@@ -70,6 +71,7 @@ def create_app(get_pipeline: Callable[[], Asker]) -> FastAPI:
             citations_valid=answer.citations_valid,
             citation_coverage=answer.citation_coverage,
             related=[CitationOut(n=c.n, title=c.title, url=c.url) for c in answer.related],
+            warnings=list(answer.warnings),
             cypher=answer.cypher,
             notes=answer.notes,
         )
