@@ -103,7 +103,7 @@ class RetrievalPipeline:
         if compiled is not None and has_soft_scope(intent):
             allowed_soft = self._allowed(compiled, "the language/kind/path/CI scope", notes)
         candidates = self.search.search_scoped(
-            intent.search_query, allowed_hard, allowed_soft, pool
+            intent.search_query, allowed_hard, allowed_soft, pool, soft_weight=soft_weight(intent)
         )
         scope = allowed_soft if allowed_soft is not None else allowed_hard
         return candidates, compiled, (len(scope) if scope is not None else None)
