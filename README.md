@@ -52,10 +52,15 @@ CI templates with includes, `extends` and `needs`. Public projects keep the demo
 a reviewer can open every citation link, and no private code is stored in Neo4j or sent to an
 LLM.
 
-To cover everything your token can see, run `graphrag ingest --membership` (still public
-projects only), and add `--include-private` to include private ones on purpose. With the
-author's token, `--membership` found one project, a private one, which was skipped by default,
-so the four public projects above are the demonstration corpus.
+The system also supports discovery through the token: `graphrag ingest --membership` adds the
+non-archived projects your account is a member of to that list and ingests the public ones;
+private projects need the explicit `--include-private` opt-in. It does not crawl every project the
+token can read (on GitLab.com that would be all public projects). With the author's token,
+`--membership` found one project, a private one, which was skipped by default.
+
+**The published evaluation uses only the four public projects above.** It does not cover
+every repository the token can access, and the numbers below say nothing about private code
+or a larger corpus.
 
 What is ingested, per project (all defaults can be changed in `.env`): at most 200 files of at
 most 200 KB each, CI files, READMEs and source first; text-like files only. Skipped, and

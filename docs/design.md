@@ -6,8 +6,10 @@ This document records the architecture and the reasons for each choice.
 
 Answer natural-language questions about GitLab repositories reachable with a personal access
 token, with citations that link to the exact file and lines. The default corpus is four public
-projects (`configs/projects.txt`); `--membership` widens it to every project the token can see,
-and `--include-private` to private ones.
+projects (`configs/projects.txt`), and the published evaluation uses only those. `--membership`
+adds the non-archived projects the account is a member of (public ones by default), and
+`--include-private` adds private ones on purpose; neither crawls every project the token could
+read.
 
 ## Pipeline
 
