@@ -171,95 +171,107 @@ citations, and cites every claim-sized sentence.
 ### Results
 
 Three question sets over the four repositories; a question is a hit when one of its expected
-files is in the top 8. All numbers below are from the final pipeline. The reports are in
-`eval/` (`results.md`, `results-v1-rerun.md`, `results-heldout-v2.md`, and the first held-out
-run, `results-heldout.md`).
+files is in the top 8.
 
 | Set | What it is |
 |---|---|
 | Development (16) | written while building; the pipeline was tuned on it |
 | Held-out v1 (14) | written from the file list before running; its first run exposed a weakness and the pipeline was changed, so it is a development set too |
-| Held-out v2 (15) | written after that change, with different target files; run once, nothing changed afterwards |
+| Held-out v2 (15) | written after that change, with different target files; nothing was changed in response to it |
+
+**A bug in the first runs.** The change made after held-out v1, a small weight for inferred
+attributes on lookup questions (see `docs/design.md`), was written but not passed to the search
+until PR #20, so the first runs of all three sets used full weight for every question. All three
+sets were re-run once after the fix; the tables below are those reruns, in
+`results-weighted.md`, `results-v1-weighted.md` and `results-heldout-v2-weighted.md`. The
+earlier reports stay in `eval/` as the record of the runs without the weight. Held-out v2 is
+still untuned: the weight was chosen from held-out v1 before v2 was written, and nothing was
+changed after either v2 run.
 
 **Held-out v2, the clean test**
 
 | Variant | Hit@1 | Hit@3 | Hit@8 | MRR | Median |
 |---|---|---|---|---|---|
-| BM25 only | 47% | 47% | 60% | 0.49 | 0.5 s |
-| Vector only | 53% | 73% | 73% | 0.62 | 0.4 s |
-| Hybrid (BM25 + vector, RRF) | 47% | 67% | 87% | 0.59 | 0.6 s |
-| Hybrid + cross-encoder rerank | 53% | 60% | 80% | 0.60 | 4.1 s |
-| Hybrid + rerank + Cypher filter | 53% | 67% | 87% | 0.62 | 6.4 s |
-| Full pipeline (intent, filter, rerank) | 60% | 80% | 93% | 0.72 | 7.9 s |
+| BM25 only | 47% | 47% | 60% | 0.49 | 0.6 s |
+| Vector only | 53% | 73% | 73% | 0.62 | 0.5 s |
+| Hybrid (BM25 + vector, RRF) | 47% | 67% | 87% | 0.59 | 0.7 s |
+| Hybrid + cross-encoder rerank | 53% | 60% | 80% | 0.60 | 2.9 s |
+| Hybrid + rerank + Cypher filter | 60% | 73% | 93% | 0.69 | 6.7 s |
+| Full pipeline (intent, filter, rerank, traversal, post-filter) | 53% | 73% | 87% | 0.63 | 7.7 s |
 
 **Development set**
 
 | Variant | Hit@1 | Hit@3 | Hit@8 | MRR | Median |
 |---|---|---|---|---|---|
-| BM25 only | 56% | 88% | 88% | 0.68 | 0.4 s |
+| BM25 only | 56% | 88% | 88% | 0.68 | 0.6 s |
 | Vector only | 62% | 81% | 88% | 0.72 | 0.4 s |
 | Hybrid (BM25 + vector, RRF) | 75% | 81% | 94% | 0.79 | 0.6 s |
 | Hybrid + cross-encoder rerank | 81% | 81% | 94% | 0.83 | 2.9 s |
-| Hybrid + rerank + Cypher filter | 50% | 88% | 94% | 0.67 | 6.6 s |
-| Full pipeline (intent, filter, rerank) | 62% | 94% | 94% | 0.76 | 8.2 s |
+| Hybrid + rerank + Cypher filter | 81% | 94% | 94% | 0.86 | 5.0 s |
+| Full pipeline | 75% | 94% | 94% | 0.83 | 7.1 s |
 
-**Full pipeline against plain hybrid search, across sets**
+**Across sets** (Hit@1 / Hit@8 / MRR)
 
-| Set | Hybrid Hit@1 / Hit@8 / MRR | Full pipeline Hit@1 / Hit@8 / MRR |
-|---|---|---|
-| Development (16) | 75% / 94% / 0.79 | 62% / 94% / 0.76 |
-| Held-out v1, rerun (14) | 57% / 86% / 0.62 | 64% / 79% / 0.68 |
-| Held-out v2 (15) | 47% / 87% / 0.59 | 60% / 93% / 0.72 |
-| All 45 questions | 27 of 45 / 40 of 45 | 28 of 45 / 40 of 45 |
+| Set | Hybrid | Hybrid + rerank + Cypher filter | Full pipeline |
+|---|---|---|---|
+| Development (16) | 75% / 94% / 0.79 | 81% / 94% / 0.86 | 75% / 94% / 0.83 |
+| Held-out v1 (14) | 57% / 86% / 0.62 | 57% / 86% / 0.64 | 50% / 86% / 0.60 |
+| Held-out v2 (15) | 47% / 87% / 0.59 | 60% / 93% / 0.69 | 53% / 87% / 0.63 |
+| All 45 questions (Hit@1 / Hit@8) | 27 / 40 | 30 / 41 | 27 / 40 |
 
 How to read this, honestly:
 
-- **Hybrid search is a strong baseline, and the extra retrieval stages do not reliably beat it.**
-  Over the 45 questions both reach the right file in the top 8 for 40 of them (89%). The full
-  pipeline puts it first slightly more often on two of three sets and less often on the third.
-  One question is 6 to 7 points, so these gaps are within noise.
+- **The Cypher filter helps, modestly and consistently.** With the weight applied, hybrid +
+  rerank + filter matches or beats plain hybrid on every measure on all three sets: 30 of 45
+  questions at rank 1 against 27, 41 in the top 8 against 40, and a higher MRR on each set.
+  Without the weight it had lost on the development set (Hit@1 50% against 75%). One question
+  is 6 to 7 points on one set, so this is a consistent direction, not a proven gain.
+- **The full pipeline does not improve ranking further.** It adds traversal, property
+  post-filtering and overlap removal, and makes its own intent call to the LLM; overall it ranks
+  like plain hybrid (27 and 40 of 45). One held-out v2 miss (`heroku-process`) came from that
+  intent call returning malformed JSON, after which the pipeline falls back to a plain search;
+  the other differences were not diagnosed. Its value is what it adds beyond ranking: graph
+  neighbours, the guarded graph query, and cited answers.
 - **Fusing BM25 and vector search beats either alone** (held-out v2: 87% against 60% and
   73% at Hit@8). BM25 is stronger on exact names, vectors on descriptions.
-- **The intent, filter and graph stages earn their place on specific kinds of question**, not
-  on aggregate retrieval. Structural questions ("which jobs extend a template") reach 100% only
-  through them (67% in plain hybrid), and in held-out v2 the CI-scoped question was found only
-  with the filter (0% to 100% for the CI type). The same stages also produce the cited answers
-  and the refusals.
+- **Structural and CI-scoped questions.** The development set has three structural questions.
+  BM25 alone and hybrid + rerank also find all three in the top 8, so the extra stages are not
+  needed to *find* them; what the filter changes is the rank ("which jobs extend a template"
+  8 to 1, "which jobs extend .python-test" not found to 1, against plain hybrid). In held-out
+  v2 the CI-scoped question was found only with the filter (rank 3). Three structural questions
+  are too few to generalise from, and the held-out sets have none.
 - **The cross-encoder reranker is not a reliable gain.** Hit@1 moved +6, -7 and +6 points on the
   three sets and Hit@8 fell on two, for 2 to 3.5 s of extra latency. `RERANK_ENABLED=false` (or
   `--no-rerank`) is a reasonable setting.
 - **Answers.** In the full pipeline, citations were valid (at least one `[n]`, every `[n]` points
-  at evidence that exists) for 94%, 86% and 93% of answers on the three sets; between 86% and
-  100% of them cited every claim-sized sentence (mean coverage 98% to 100%); 6% to 14% were
-  refused, mostly where the right file had not been retrieved. Validity and coverage are not
-  support: whether the cited text actually backs each claim is **not measured**.
+  at evidence that exists) for 88%, 93% and 93% of answers on the three sets; 85% to 92% of them
+  cited every claim-sized sentence (mean coverage 94% to 99%); 7% to 12% were refused. Validity
+  and coverage are not support: whether the cited text actually backs each claim is **not
+  measured**.
 
 **Known failures.**
 
 - `renovate.json` was never retrieved by any variant: the question says "dependency updating"
   and never names Renovate, and the file has almost no matching words.
-- `runtime.txt` and `tox.ini` are found at rank 1 by plain hybrid search and lost once the filter
-  stage is added. The first held-out run showed that a wrongly inferred language filter ("Python
-  runtime" read as a language) could do this, and the soft scope was then down-weighted for
-  lookup questions and the intent prompt tightened. The parser still returned `python` as a
-  language afterwards, so the prompt rule did not stop the guess, and `runtime.txt` is still lost
-  with or without the reranker. Filter and full search with the parser's rewritten query inside
-  one project, plain hybrid with the raw question over the whole graph; that difference is the
-  leading suspect, but it was not confirmed, so the cause is not diagnosed.
+- `tox.ini` is found at rank 1 by plain hybrid search and lost once the filter stage is added.
+  The cause is not diagnosed.
+- `runtime.txt` had the same problem in the first runs. With the weight applied it is found
+  again (rank 3 in the full pipeline), which confirms that the missing weight was the cause.
 - `.gitlab-ci.py`, the library's own pipeline, is a Python script that generates the YAML. It
-  is correctly tagged as Python, not CI, and only plain hybrid search finds it.
+  is correctly tagged as Python, not CI, and only vector and plain hybrid search find it (rank 7).
+- The GCP deployment file is found only by vector search.
 - The answer text is not graded; a hit means the right file was retrieved.
 
 **How the held-out protocol went.** Held-out v1 was run once and showed Hit@8 of 86% and MRR
-0.58 for the full pipeline against 94% and 0.80 on the development set. Its `--explain` output
-confirmed one cause for one miss, the pipeline was changed in response (weight of inferred
-attributes by question type: 1.0 for structural questions and 0.05 for lookups; and a rule in
-the intent prompt that a topic word is not a language filter, which did not stop the parser from
-guessing a language), and v1 became a development set.
-Held-out v2 was then written and run once, with no change afterwards. Its set deliberately
-over-represents small non-code files, so compare it with v1 overall, not by category. The
-author also built the system, so these are checks against tuning to specific questions, not an
-independent benchmark.
+0.58 for the full pipeline (against 94% and 0.80 on the development set at the time). Its
+`--explain` output confirmed one cause for one miss, the pipeline was changed in response (a
+weight for inferred attributes by question type, 1.0 for structural questions and 0.05 for
+lookups, and a rule in the intent prompt that a topic word is not a language filter), and v1
+became a development set. Held-out v2 was then written and run once. A code review later found
+that the weight had never been passed to the search, so that run did not test the change; after
+the fix, all three sets were re-run once. Held-out v2 deliberately over-represents small
+non-code files, so compare it with v1 overall, not by category. The author also built the
+system, so these are checks against tuning to specific questions, not an independent benchmark.
 
 ## Safety and limits
 
@@ -303,8 +315,8 @@ This is a local demonstration, not a production service.
 - **Evaluation limits.** The 16 development questions were written while building the system,
   and the soft-filter fix was a response to them. The first held-out set (14 questions) exposed
   another weakness and the pipeline was changed in response, so it is a development set too.
-  The clean test is held-out v2 (15 questions), run once, with no change afterwards; see
-  `docs/design.md`. The samples are
+  The clean test is held-out v2 (15 questions), with nothing changed in response to it; it was
+  run before and after the fix that applied that change (see Results and `docs/design.md`). The samples are
   small (one question is 6 to 7 points), the author wrote the questions and built the system, and a
   hit means the right file was retrieved, not that the answer text was graded.
 - **Free-tier realities.** Gemini's free tier is rate limited and a question takes seconds.

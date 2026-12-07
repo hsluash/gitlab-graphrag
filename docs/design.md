@@ -159,8 +159,10 @@ What the real MCP server and real projects taught us:
    `runtime.txt`), because chunks in both rankings outscore one that is only rank 1 in the broad
    list. The weight is now 1.0 for structural questions, where the kind and CI guesses are
    usually right, and 0.05 for lookups, where it only reorders neighbouring ranks; the intent
-   prompt also says a topic word is not a language filter. This did not fully resolve the
-   `runtime.txt` case, so there is a second, undiagnosed cause.
+   prompt also says a topic word is not a language filter. Until PR #20 the weight was defined
+   but not passed to the search, so the first evaluation runs used 1.0 for every question. With
+   it applied, `runtime.txt` is found again (rank 3 in the full pipeline). `tox.ini` is still
+   lost once the filter stage is added; that cause is not diagnosed.
 3. **Hybrid search.** BM25 over the fulltext index and vector similarity, fused with
    Reciprocal Rank Fusion (k=60), which needs no score calibration. With a candidate set the
    vector side is an exact cosine scan over those candidates; without one it uses the ANN
@@ -196,13 +198,15 @@ What the real MCP server and real projects taught us:
   | Evidence support | the cited text actually supports the statement | **not checked**; needs a human read or a separate judge |
 
   Links are attached from the graph after validation, so a hallucinated URL cannot reach the
-  user. The evaluation's earlier "grounded" figure (94%) is the first row only.
+  user. An earlier version of the evaluation reported a "grounded" figure (94%); it measured
+  the first row only.
 - **Structural questions** (lists and counts by graph shape) additionally get a guarded
   text-to-Cypher step: the model proposes one statement, which must be a single read-only
   MATCH/WITH/UNWIND ... RETURN, with no procedures, comments or writes, LIMIT at most 200, a
   10 s server-side timeout and a READ transaction. A rejected or failing query gets one repair
-  attempt with the error. Rows become extra evidence; if both attempts fail, normal retrieval
-  still answers. The guard is a denylist plus read-only execution, which is defence in depth,
+  attempt with the error. Rows become extra evidence; a link in a row is kept only if it points
+  into an ingested repository at its pinned commit, since the model wrote the query. If both
+  attempts fail, normal retrieval still answers. The guard is a denylist plus read-only execution, which is defence in depth,
   not a proof; the read-only transaction is the part that cannot be bypassed by wording.
 - **API.** `POST /ask` returns the answer, citations with URLs, a grounded flag and, with
   `explain`, the intent, graph query and timings. Failures return a generic 502 and keep the
@@ -240,17 +244,22 @@ the graph alone, before the system was run on it. Its first run: Hit@8 for the f
 94% to 86%, MRR 0.80 to 0.58; code questions held up, lookups in small or non-code files
 (`renovate.json`, `runtime.txt`) did not. One cause of the `runtime.txt` miss was confirmed with
 `--explain` (a wrongly inferred language filter), and the pipeline was then changed (weighted soft scope, stricter language rule in
-the intent prompt; the parser still guessed a language afterwards). That makes v1 a development set from then on; its original numbers stay in
-the README for the record.
+the intent prompt; the parser still guessed a language afterwards). That makes v1 a development set from then on; its original
+report is kept in `eval/results-heldout.md`. The weighted soft scope was not actually passed to
+the search until PR #20 (see Retrieval), so v1 was re-run after that fix as well.
 
 **Held-out v2** (`eval/heldout_v2.yaml`, 15 questions) is the clean test after that change:
-different target files, written from the same file list, run once, no change afterwards. Full
-pipeline: Hit@8 93%, MRR 0.72, citations valid 93% (plain hybrid search: 87% and 0.59). The
-README has the tables and the reading. In short, the extra stages do not reliably beat
-hybrid search on retrieval metrics (40 of 45 questions in the top 8 for both across the three
-sets); their value is structural questions, CI-scoped questions and the cited answers. The
-`runtime.txt` miss was not fully fixed by the change, so the filter stage can still lose a small
-file that hybrid search ranks first; that is an open item.
+different target files, written from the same file list, and nothing was changed in response to
+it. It was run twice. The first run (`eval/results-heldout-v2.md`) happened while the weight was
+still not passed to the search, so it did not test the change. After the fix, all three sets
+were re-run once (`eval/results-*-weighted.md`). In that rerun the Cypher filter stage
+(hybrid + rerank + filter) reaches Hit@8 93% and MRR 0.69 against plain hybrid's 87% and 0.59,
+and across all 45 questions it puts the right file first for 30 against 27 and in the top 8 for
+41 against 40. The full pipeline ranks like plain hybrid (27 and 40 of 45); one of its v2 misses
+came from a malformed intent reply. In short, the filter stage gives a small, consistent
+retrieval gain; the remaining stages earn their place through structural questions, CI-scoped
+questions and the cited answers rather than through ranking. `tox.ini` is still lost by the
+filter stage; that is an open item.
 
 Limits: labels come from file names, so a hit means the right file was retrieved, not that its
 text was graded; there are no structural questions, because their answers cannot be labelled
