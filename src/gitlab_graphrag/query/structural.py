@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from gitlab_graphrag.graph.reader import GraphReader
@@ -106,6 +107,43 @@ count(f) AS files, collect(f.url)[0..5] AS sample_urls"}}
 """
 
 
+def _is_link(value: object) -> bool:
+    return isinstance(value, str) and value.startswith("http")
+
+
+def keep_known_links(rows: list[dict], known: Callable[[str], bool]) -> tuple[list[dict], int]:
+    """Remove links that do not point into the graph's repositories.
+
+    The model writes this query, so a row could carry a literal such as
+    `RETURN 'https://...' AS url`. Links shown to the user must come from the graph, so any
+    http value (alone or in a list) that `known` rejects is removed; other values are kept.
+    Returns the cleaned rows and how many links were removed.
+    """
+    dropped = 0
+    cleaned: list[dict] = []
+    for row in rows:
+        out = {}
+        for key, value in row.items():
+            if _is_link(value) and not known(value):
+                dropped += 1
+                value = None
+            elif isinstance(value, list) and any(_is_link(v) for v in value):
+                kept = [v for v in value if not _is_link(v) or known(v)]
+                dropped += len(value) - len(kept)
+                value = kept
+            out[key] = value
+        cleaned.append(out)
+    return cleaned, dropped
+
+
+def _has_links(rows: list[dict]) -> bool:
+    return any(
+        _is_link(v) or (isinstance(v, list) and any(_is_link(x) for x in v))
+        for row in rows
+        for v in row.values()
+    )
+
+
 @dataclass
 class StructuralResult:
     cypher: str | None = None
@@ -118,6 +156,27 @@ class StructuralQuery:
         self.llm, self.reader = llm, reader
         self.system = SYSTEM_PROMPT.format(schema=schema_description(), max_limit=MAX_LIMIT)
 
+    def _known_link(self) -> Callable[[str], bool]:
+        """Links into an ingested repository at its pinned commit, or the repository itself."""
+        repos = self.reader.run("MATCH (r:Repo) RETURN r.web_url AS web, r.commit_sha AS sha")
+        prefixes = tuple(
+            f"{r['web'].rstrip('/')}/-/blob/{r['sha']}/"
+            for r in repos
+            if r.get("web") and r.get("sha")
+        )
+        exact = {r["web"].rstrip("/") for r in repos if r.get("web")}
+        return lambda url: url.startswith(prefixes) or url.rstrip("/") in exact
+
+    def _keep_graph_links(self, rows: list[dict], notes: list[str]) -> list[dict]:
+        if not _has_links(rows):
+            return rows
+        rows, dropped = keep_known_links(rows, self._known_link())
+        if dropped:
+            notes.append(
+                f"removed {dropped} link(s) from the graph query that are not in the graph"
+            )
+        return rows
+
     def run(self, question: str) -> StructuralResult:
         result = StructuralResult()
         prompt = question
@@ -126,7 +185,8 @@ class StructuralQuery:
                 raw = parse_json_object(self.llm.complete(self.system, prompt, json_mode=True))
                 query = check_cypher(str(raw.get("cypher", "")))
                 result.cypher = query
-                result.rows = self.reader.run(query, timeout=TIMEOUT_S)[:MAX_ROWS]
+                rows = self.reader.run(query, timeout=TIMEOUT_S)[:MAX_ROWS]
+                result.rows = self._keep_graph_links(rows, result.notes)
                 return result
             except (LLMError, UnsafeCypher) as exc:
                 error = str(exc)

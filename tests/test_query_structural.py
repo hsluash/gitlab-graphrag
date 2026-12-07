@@ -96,3 +96,33 @@ def test_database_errors_are_reported_to_the_model_for_repair():
     llm = FakeLLM(reply("MATCH (j:Job) RETURN j.name"))
     result = StructuralQuery(llm, Broken()).run("q")
     assert result.rows == [] and "Syntax error" in result.notes[0]
+
+
+def test_links_that_do_not_point_into_the_graph_are_removed():
+    sha = "a" * 40
+    good = f"https://gitlab.com/g/p/-/blob/{sha}/ci.yml#L1-5"
+    reader = FakeReader(
+        [
+            ("r.web_url AS web", [{"web": "https://gitlab.com/g/p", "sha": sha}]),
+            (
+                "MATCH (j:Job)",
+                [
+                    {"job": "a", "url": good},
+                    {"job": "b", "url": "https://evil.example/x"},
+                    {"job": "c", "url": f"https://gitlab.com/g/p/-/blob/{'b' * 40}/ci.yml"},
+                    {"n": 2, "sample_urls": [good, "https://evil.example/y"]},
+                ],
+            ),
+        ]
+    )
+    llm = FakeLLM(reply("MATCH (j:Job) RETURN j.name AS job, j.url AS url"))
+    result = StructuralQuery(llm, reader).run("q")
+    assert [r.get("url") for r in result.rows[:3]] == [good, None, None]  # wrong commit too
+    assert result.rows[3]["sample_urls"] == [good]
+    assert any("removed 3 link(s)" in n for n in result.notes)
+
+
+def test_rows_without_links_need_no_repository_lookup():
+    reader = FakeReader([("MATCH (j:Job)", [{"job": "a", "count": 3}])])
+    StructuralQuery(FakeLLM(reply("MATCH (j:Job) RETURN j.name AS job")), reader).run("q")
+    assert not any("r.web_url" in q for q in reader.queries())
