@@ -46,7 +46,7 @@ def test_intent_is_grounded_against_the_catalog():
             ],
         }
     )
-    intent = parse_intent("q", FakeLLM(reply), CATALOG)
+    intent = parse_intent("python jobs in the test or deploy stage", FakeLLM(reply), CATALOG)
     assert intent.projects == ["to-be-continuous/python"]
     assert intent.languages == ["python"]
     assert intent.stages == ["test"]
@@ -59,7 +59,7 @@ def test_intent_is_grounded_against_the_catalog():
 
 def test_null_and_scalar_fields_are_coerced():
     reply = json.dumps({"search_query": "x", "projects": None, "stages": "test", "ci_only": True})
-    intent = parse_intent("q", FakeLLM(reply), CATALOG)
+    intent = parse_intent("jobs in the test stage", FakeLLM(reply), CATALOG)
     assert intent.projects == [] and intent.stages == ["test"] and intent.ci_only is True
     assert intent.expand == list(DEFAULT_EXPAND)
 
@@ -112,3 +112,19 @@ def test_the_prompt_says_a_topic_word_is_not_a_language_filter():
     from gitlab_graphrag.query.intent import SYSTEM_PROMPT
 
     assert "Python runtime version" in SYSTEM_PROMPT and "not a language filter" in SYSTEM_PROMPT
+
+
+def test_names_the_question_does_not_contain_are_not_filters():
+    reply = json.dumps(
+        {
+            "search_query": "deployment",
+            "job_names": ["deploy", "py-lint"],
+            "symbol_names": ["load_config"],
+            "stages": ["test"],
+        }
+    )
+    intent = parse_intent("How does the py-lint job deploy things?", FakeLLM(reply), CATALOG)
+    assert intent.job_names == ["deploy", "py-lint"]  # both words are in the question
+    assert intent.symbol_names == [] and intent.stages == []
+    joined = " ".join(intent.notes)
+    assert "load_config" in joined and "stage 'test'" in joined

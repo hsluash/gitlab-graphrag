@@ -18,7 +18,7 @@ from collections.abc import Callable
 from gitlab_graphrag.eval.metrics import QuestionResult, first_match_rank
 from gitlab_graphrag.eval.questions import Question
 from gitlab_graphrag.graph.reader import GraphReader
-from gitlab_graphrag.query.answer import NOT_FOUND_TEXT, AnswerPipeline
+from gitlab_graphrag.query.answer import AnswerPipeline
 from gitlab_graphrag.query.intent import Intent, fallback_intent, parse_intent
 from gitlab_graphrag.query.pipeline import RetrievalPipeline
 from gitlab_graphrag.query.rerank import blend_order, rerank_text
@@ -103,7 +103,7 @@ class EvalRunner:
                 cited_hit=any(q.hit(None, None, c.url or "") for c in answer.citations),
                 citations_valid=answer.citations_valid,
                 coverage=answer.citation_coverage,
-                refused=answer.text == NOT_FOUND_TEXT,
+                refused=answer.refused,
                 note="; ".join(answer.notes)[:200],
             )
         retrieved = self.retrieval.run(q.question, k=self.k)

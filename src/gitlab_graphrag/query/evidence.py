@@ -131,7 +131,9 @@ def build_evidence(retrieval: Retrieval, rows: list[dict] | None = None) -> Evid
         if e.src in retrieval.subgraph.nodes and e.dst in retrieval.subgraph.nodes
     ]
 
-    notes: list[str] = []
+    # Conditions the retrieval could not meet go to the model first, so it does not present
+    # closest matches as if they satisfied the question.
+    notes: list[str] = list(retrieval.warnings)
     rows = rows or []
     if len(rows) > MAX_ROW_EVIDENCE:
         notes.append(

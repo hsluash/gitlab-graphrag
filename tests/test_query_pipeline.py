@@ -114,7 +114,7 @@ def test_post_filter_keeps_only_matching_owner_nodes():
     assert [h.chunk["job"] for h in result.hits] == ["test"]
 
 
-def test_property_filters_that_match_nothing_are_relaxed_and_reported():
+def test_property_filters_that_match_nothing_return_closest_matches_with_a_warning():
     reply = json.dumps(
         {
             "search_query": "jobs",
@@ -122,17 +122,33 @@ def test_property_filters_that_match_nothing_are_relaxed_and_reported():
         }
     )
     result = pipeline(reply).run("jobs in the deploy stage")
-    assert len(result.hits) == 2
-    assert any("no hit satisfied" in n for n in result.notes)
+    assert len(result.hits) == 2  # still shown, but not as if they met the condition
+    assert len(result.warnings) == 1
+    assert "stage is 'deploy'" in result.warnings[0]
+    assert "closest matches" in result.warnings[0]
 
 
-def test_empty_candidate_set_falls_back_to_unscoped_search():
-    reply = json.dumps({"search_query": "x", "projects": ["g/p"]})
-    reader = FakeReader(routes(allowed=()))
+def test_written_conditions_that_match_nothing_are_never_relaxed():
+    """Project g/p plus a job the question names: if nothing matches both, nothing is searched,
+    so an answer can never come from another project."""
+    reply = json.dumps({"search_query": "x", "projects": ["g/p"], "job_names": ["deploy"]})
+    reader = FakeReader(
+        [("RETURN DISTINCT n.name", [{"name": "deploy-prod"}, {"name": "build"}])]
+        + routes(allowed=())
+    )
+    result = pipeline(reply, reader).run("what does the deploy job in g/p do?")
+    assert result.hits == [] and result.scope_empty and result.candidate_count == 0
+    assert not any("queryNodes" in q for q in reader.queries())  # no unscoped search
+    assert "project g/p" in result.warnings[0] and "job 'deploy'" in result.warnings[0]
+    assert "Closest names: deploy-prod" in result.warnings[0]
+
+
+def test_inferred_attributes_that_match_nothing_still_fall_back():
+    reply = json.dumps({"search_query": "x", "chunk_kinds": ["ci_job"]})
+    reader = FakeReader([("c.kind IN $kinds", [])] + routes())
     result = pipeline(reply, reader).run("q")
-    assert result.candidate_count is None
-    assert any("matched nothing" in n for n in result.notes)
-    assert any("queryNodes" in q for q in reader.queries())
+    assert result.hits and not result.scope_empty and not result.warnings
+    assert any("matched nothing; searched without it" in n for n in result.notes)
 
 
 def test_runs_without_an_llm_as_plain_hybrid_search():

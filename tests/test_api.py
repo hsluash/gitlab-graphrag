@@ -59,3 +59,17 @@ def test_validation_and_errors_are_clean():
 def test_root_redirects_to_the_docs():
     response = client(StubPipeline()).get("/", follow_redirects=False)
     assert response.status_code in (302, 307) and response.headers["location"] == "/docs"
+
+
+def test_unmet_conditions_are_returned_as_warnings():
+    stub = StubPipeline()
+    original = stub.ask
+
+    def ask(question, k=8):
+        answer = original(question, k)
+        answer.retrieval.warnings.append("No result met all the requested conditions (x).")
+        return answer
+
+    stub.ask = ask
+    body = client(stub).post("/ask", json={"question": "abc"}).json()
+    assert body["warnings"] == ["No result met all the requested conditions (x)."]

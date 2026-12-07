@@ -18,15 +18,18 @@ was made.
 1. **Intent.** An LLM turns the question into typed JSON (what to search for, which projects,
    CI jobs, stages, languages it names), checked against what the graph really contains.
 2. **Cypher filter.** The intent is compiled into a parameterised, read-only Cypher query that
-   narrows the candidate chunks. Names the user spelled out are hard filters; inferred
-   attributes only boost, so a wrong guess cannot hide the answer.
+   narrows the candidate chunks. Names the user spelled out (projects, and job, symbol or
+   stage names that appear in the question) are hard filters and are never relaxed: if they
+   match nothing, the answer says so and names the closest real names instead of searching
+   elsewhere. Inferred attributes only boost, so a wrong guess cannot hide the answer.
 3. **Hybrid search.** BM25 (Neo4j fulltext) and vector similarity (local embeddings) over the
    candidates, fused with Reciprocal Rank Fusion, then reordered with a cross-encoder.
 4. **Subgraph traversal.** From each hit, one hop along whitelisted relationships (`EXTENDS`,
    `NEEDS`, `IMPORTS`, `INCLUDES`, ...), so the answer sees a job's template or a module's
    imports.
 5. **Post-filter.** Conditions on node properties from the question ("jobs in the test stage",
-   "using a python image") are applied to the hits and the neighbours.
+   "using a python image") are applied to the hits and the neighbours. If no hit meets them,
+   the closest matches are shown with the unmet condition named, not as if they met it.
 6. **Answer with citations.** The model sees only the numbered evidence. Citations to
    evidence that does not exist are removed, links are attached from the graph (never from the
    model's text), and an answer with no valid citation, or with uncited claim-sized sentences, is
@@ -182,6 +185,10 @@ files is in the top 8.
 | Development (16) | written while building; the pipeline was tuned on it |
 | Held-out v1 (14) | written from the file list before running; its first run exposed a weakness and the pipeline was changed, so it is a development set too |
 | Held-out v2 (15) | written after that change, with different target files; nothing was changed in response to it |
+
+**Changes after these runs.** The handling of written conditions that match nothing and of
+property filters that match nothing (see How it answers a question) changed after the runs
+below. It affects only questions where one of those happens, and was not re-evaluated.
 
 **A bug in the first runs.** The change made after held-out v1, a small weight for inferred
 attributes on lookup questions (see `docs/design.md`), was written but not passed to the search
